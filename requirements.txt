@@ -1,0 +1,10 @@
+# Unpinned until the pipeline works end to end; then pin to the
+# versions that were verified (see the plan's "Model compatibility" risk).
+torch
+transformers
+sentencepiece   # SigLIP tokenizer
+protobuf
+faiss-cpu
+numpy
+pillow
+soundfile

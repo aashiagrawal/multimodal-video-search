@@ -1,0 +1,58 @@
+"""Project-wide paths, defaults, and device selection."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+# Let unsupported MPS ops fall back to CPU instead of crashing. Must be set
+# before torch is imported anywhere.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
+VIDEOS_DIR = DATA_DIR / "videos"
+PROCESSED_DIR = DATA_DIR / "processed"
+INDEXES_DIR = PROJECT_ROOT / "indexes"
+
+# Segmentation
+WINDOW_SECONDS = 10.0
+STRIDE_SECONDS = 5.0
+AUDIO_SAMPLE_RATE = 48_000  # CLAP expects 48 kHz
+
+# Models
+SIGLIP_MODEL_ID = "google/siglip-base-patch16-224"
+CLAP_MODEL_ID = "laion/clap-htsat-unfused"
+
+# Inference
+VISUAL_BATCH_SIZE = 8
+AUDIO_BATCH_SIZE = 4
+
+# Retrieval
+RRF_K = 60
+DEFAULT_TOP_K = 10
+# How many candidates to pull from each modality before fusion.
+CANDIDATES_PER_MODALITY = 50
+
+
+def get_device(prefer: str | None = None):
+    """Return a torch.device: MPS if available, otherwise CPU.
+
+    `prefer` (or the VQ_DEVICE env var) can force "cpu" or "mps".
+    """
+    import torch
+
+    choice = (prefer or os.environ.get("VQ_DEVICE") or "").lower()
+    if choice == "cpu":
+        return torch.device("cpu")
+    if torch.backends.mps.is_available() and choice in ("", "mps"):
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
+def processed_dir_for(video_id: str) -> Path:
+    return PROCESSED_DIR / video_id
+
+
+def index_dir_for(video_id: str) -> Path:
+    return INDEXES_DIR / video_id

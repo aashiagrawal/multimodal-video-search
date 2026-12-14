@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Media, derived assets, and indexes are large and reproducible.
+data/videos/*
+!data/videos/.gitkeep
+data/processed/
+indexes/*
+!indexes/.gitkeep
+
+# Local-only test scripts and experiments (kept, never committed)
+scratch/
