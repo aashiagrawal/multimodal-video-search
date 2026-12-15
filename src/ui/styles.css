@@ -1,13 +1,9 @@
 /* Dark, glassy look for the Gradio app. Class names prefixed vq- are ours. */
-:root { --vq-a: #8b5cf6; --vq-b: #22d3ee; --vq-card: rgba(22, 26, 38, 0.72); --vq-line: rgba(255, 255, 255, 0.08); }
+:root { --vq-a: #8b5cf6; --vq-b: #22d3ee; --vq-card: rgba(22, 26, 38, 0.86); --vq-line: rgba(255, 255, 255, 0.08); }
 
-body, gradio-app {
-  background:
-    radial-gradient(900px 500px at 10% -10%, rgba(139, 92, 246, 0.22), transparent 60%),
-    radial-gradient(800px 500px at 100% 0%, rgba(34, 211, 238, 0.14), transparent 60%),
-    #0b0d12 !important;
-  background-attachment: fixed !important;
-}
+/* Page background (incl. the glow) comes from THEME in app.py. It scrolls with
+   the page on purpose: a fixed background (background-attachment: fixed) or
+   backdrop-filter blur forces a full repaint on every scroll frame. */
 .gradio-container { max-width: 1280px !important; background: transparent !important; }
 footer { display: none !important; }
 
@@ -31,7 +27,7 @@ footer { display: none !important; }
 /* Panels: give Gradio columns a glass-card look */
 .vq-panel {
   background: var(--vq-card) !important; border: 1px solid var(--vq-line) !important;
-  border-radius: 18px !important; padding: 18px !important; backdrop-filter: blur(8px);
+  border-radius: 18px !important; padding: 18px !important;
 }
 .vq-step { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #c4b5fd; }
 

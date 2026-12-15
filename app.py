@@ -45,6 +45,11 @@ THEME = gr.themes.Base(
     neutral_hue="slate",
     font=[gr.themes.GoogleFont("Inter"), "system-ui", "sans-serif"],
     font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "monospace"],
+).set(
+    body_background_fill_dark=(
+        "radial-gradient(900px 500px at 10% -10%, rgba(139,92,246,0.22), transparent 60%), "
+        "radial-gradient(800px 500px at 100% 0%, rgba(34,211,238,0.14), transparent 60%), #0b0d12"
+    ),
 )
 # Always render in dark mode: the styling is designed for it.
 FORCE_DARK = """() => {
