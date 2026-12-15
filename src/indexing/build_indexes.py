@@ -96,6 +96,24 @@ def _encode(modality: str, asset_paths: list[Path]) -> np.ndarray:
     return encoder.encode_audio(asset_paths)
 
 
+def _indexes_current(video_id: str, manifest: dict) -> bool:
+    """True if saved indexes exist and were built from this manifest's windows
+    with the currently configured models (otherwise they must be rebuilt)."""
+    metas = [p for _, p in (_paths(video_id, m) for m in MODALITIES) if p.exists()]
+    if not metas:
+        return False
+    for path in metas:
+        meta = json.loads(path.read_text())
+        if (
+            meta.get("window_seconds") != manifest["window_seconds"]
+            or meta.get("stride_seconds") != manifest["stride_seconds"]
+            or meta.get("num_vectors", -1) > len(manifest["segments"])
+            or meta.get("model_id") != _MODEL_ID[meta["modality"]]
+        ):
+            return False
+    return True
+
+
 def build_indexes(
     video_id: str,
     force: bool = False,
@@ -112,7 +130,7 @@ def build_indexes(
     processed = config.processed_dir_for(video_id)
     out_dir = config.index_dir_for(video_id)
 
-    if out_dir.exists() and not force and any(_paths(video_id, m)[0].exists() for m in MODALITIES):
+    if out_dir.exists() and not force and _indexes_current(video_id, manifest):
         print(f"[index] Indexes already exist, skipping: {out_dir} (use --force to rebuild)")
         return {m: _paths(video_id, m)[0] for m in MODALITIES if _paths(video_id, m)[0].exists()}
     if out_dir.exists():

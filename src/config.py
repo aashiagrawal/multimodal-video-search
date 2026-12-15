@@ -29,9 +29,11 @@ MAX_UPLOAD_MB = 200
 UPLOAD_RETENTION_HOURS = 24
 RESULTS_SHOWN = 5
 
-# Segmentation
-WINDOW_SECONDS = 10.0
-STRIDE_SECONDS = 5.0
+# Segmentation. The stride is also the visual sampling rate (one midpoint
+# frame per window). 10s/5s missed about half the scenes in a fast-cut video,
+# so windows were halved; 50% overlap keeps boundary-crossing events whole.
+WINDOW_SECONDS = 5.0
+STRIDE_SECONDS = 2.5
 AUDIO_SAMPLE_RATE = 48_000  # CLAP expects 48 kHz
 
 # Models

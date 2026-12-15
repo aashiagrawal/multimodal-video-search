@@ -173,8 +173,17 @@ def process_video(video_path: str | Path, video_id: str | None = None, force: bo
     manifest_path = out_dir / "manifest.json"
 
     if manifest_path.exists() and not force:
-        print(f"[preprocess] Manifest already exists, skipping: {manifest_path} (use --force to redo)")
-        return manifest_path
+        existing = json.loads(manifest_path.read_text())
+        if (existing.get("window_seconds"), existing.get("stride_seconds")) == (
+            config.WINDOW_SECONDS,
+            config.STRIDE_SECONDS,
+        ):
+            print(f"[preprocess] Manifest already exists, skipping: {manifest_path} (use --force to redo)")
+            return manifest_path
+        print(
+            f"[preprocess] Window settings changed ({existing.get('window_seconds')}s/"
+            f"{existing.get('stride_seconds')}s -> {config.WINDOW_SECONDS}s/{config.STRIDE_SECONDS}s); redoing"
+        )
     if out_dir.exists():
         shutil.rmtree(out_dir)
 

@@ -9,9 +9,10 @@ import numpy as np
 from src import config
 from src.embeddings.common import features_to_tensor, to_normalized_numpy
 
-# Short clips need no special case: with a 10s window and 5s stride the final
-# window is always > 5s long (unless the whole video is shorter), and the CLAP
-# feature extractor repeat-pads anything under 10s.
+# Short clips need no special case: the window rule makes the final window
+# longer than (window - stride), i.e. > 2.5s with 5s windows and a 2.5s stride
+# (unless the whole video is shorter), and the CLAP feature extractor
+# repeat-pads anything under its 10s input length.
 
 
 def load_wav(path: str | Path, expected_sr: int = config.AUDIO_SAMPLE_RATE) -> np.ndarray:
