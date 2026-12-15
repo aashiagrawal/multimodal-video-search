@@ -7,6 +7,7 @@ __pycache__/
 data/videos/*
 !data/videos/.gitkeep
 data/processed/
+data/uploads/
 indexes/*
 !indexes/.gitkeep
 

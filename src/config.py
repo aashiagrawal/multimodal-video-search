@@ -19,7 +19,15 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 VIDEOS_DIR = DATA_DIR / "videos"
 PROCESSED_DIR = DATA_DIR / "processed"
+UPLOADS_DIR = DATA_DIR / "uploads"  # videos uploaded through the web UI
 INDEXES_DIR = PROJECT_ROOT / "indexes"
+
+# Web UI limits (the public demo runs on a shared CPU server)
+UPLOAD_ID_PREFIX = "up"  # only videos with this ID prefix are auto-deleted
+MAX_VIDEO_SECONDS = 180
+MAX_UPLOAD_MB = 200
+UPLOAD_RETENTION_HOURS = 24
+RESULTS_SHOWN = 5
 
 # Segmentation
 WINDOW_SECONDS = 10.0
