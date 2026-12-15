@@ -1,11 +1,16 @@
-"""Milestone 2: split a video into overlapping windows and extract a midpoint
-frame plus a mono 48 kHz WAV clip for each window.
+"""Milestone 2: video preprocessing with FFmpeg.
+
+Audio: the video is split into overlapping windows, each saved as a mono
+48 kHz WAV clip (CLAP needs seconds of sound per embedding).
+Visual: every frame is decoded and streamed straight to the encoder by
+FrameReader; frames aren't written to disk. Result frames are re-extracted
+at full resolution on demand (extract_frame).
 
 Output layout:
     data/processed/<video_id>/
         manifest.json
-        frames/seg_00000.jpg
         audio/seg_00000.wav
+        result_frames/        full-size frames shown as search results (cache)
 """
 
 from __future__ import annotations
@@ -15,8 +20,12 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Iterator
+
+import numpy as np
 
 from src import config
 
@@ -28,7 +37,6 @@ class Segment:
     start: float
     end: float
     midpoint: float
-    frame_path: str | None  # relative to the manifest's directory
     audio_path: str | None  # relative to the manifest's directory
 
 
@@ -54,36 +62,8 @@ def content_video_id(video_path: Path, prefix: str = "vid") -> str:
     return f"{prefix}_{h.hexdigest()[:16]}"
 
 
-def extract_clip(video_path: Path, start: float, end: float, out_path: Path) -> Path:
-    """Cut [start, end) into a browser-playable MP4 (H.264 + AAC).
-
-    Re-encodes rather than stream-copying: copying can only cut on keyframes
-    (so the clip would start early), and many phone/TikTok videos are HEVC,
-    which Chrome and Firefox can't play.
-    """
-    if out_path.exists() and out_path.stat().st_size > 0:
-        return out_path
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_path.with_suffix(".tmp.mp4")
-    ok = _run_ffmpeg(
-        [
-            "-ss", f"{start:.3f}",
-            "-to", f"{end:.3f}",
-            "-i", str(video_path),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart",  # metadata up front so playback starts before full download
-            str(tmp),
-        ]
-    )
-    if not ok or not tmp.exists():
-        raise RuntimeError(f"Could not cut clip {start}-{end}s from {video_path}")
-    tmp.replace(out_path)  # atomic: a half-written clip is never served
-    return out_path
-
-
 def probe_video(video_path: Path) -> dict:
-    """Return duration (seconds) and whether video/audio streams exist."""
+    """Return duration (seconds), video frame rate, and whether video/audio streams exist."""
     ffprobe = _require_tool("ffprobe")
     out = subprocess.run(
         [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(video_path)],
@@ -99,9 +79,15 @@ def probe_video(video_path: Path) -> dict:
         duration = max(durations) if durations else None
     if duration is None:
         raise RuntimeError(f"Could not determine duration of {video_path}")
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    fps = None
+    if video and video.get("avg_frame_rate", "0/0") != "0/0":
+        num, den = video["avg_frame_rate"].split("/")
+        fps = float(num) / float(den) if float(den) else None
     return {
         "duration": float(duration),
-        "has_video": any(s.get("codec_type") == "video" for s in streams),
+        "fps": fps,
+        "has_video": video is not None,
         "has_audio": any(s.get("codec_type") == "audio" for s in streams),
     }
 
@@ -140,10 +126,78 @@ def _run_ffmpeg(args: list[str]) -> bool:
     return result.returncode == 0
 
 
-def extract_frame(video_path: Path, timestamp: float, out_path: Path) -> bool:
+def extract_frame(video_path: Path, timestamp: float, out_path: Path) -> Path:
+    """Save the full-resolution frame shown at `timestamp` as a JPEG (cached)."""
+    if out_path.exists() and out_path.stat().st_size > 0:
+        return out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_suffix(".tmp.jpg")
     # -ss before -i: fast keyframe seek, then decode forward to the exact time.
-    ok = _run_ffmpeg(["-ss", f"{timestamp:.3f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(out_path)])
-    return ok and out_path.exists() and out_path.stat().st_size > 0
+    # Seek 1 ms early so rounding in the printed time can't skip this frame.
+    seek = max(0.0, timestamp - 0.001)
+    ok = _run_ffmpeg(["-ss", f"{seek:.3f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(tmp)])
+    if not ok or not tmp.exists() or tmp.stat().st_size == 0:
+        raise RuntimeError(f"Could not extract frame at {timestamp}s from {video_path}")
+    tmp.replace(out_path)  # atomic: a half-written image is never served
+    return out_path
+
+
+class FrameReader:
+    """Decode every frame of a video as size x size RGB arrays, in batches.
+
+    Iterating yields uint8 arrays of shape (batch, size, size, 3). Frames are
+    piped from FFmpeg rather than saved, so memory holds one batch at a time.
+    After iteration, `timestamps` holds each frame's presentation time in
+    seconds, read from FFmpeg's showinfo filter: phone videos often have a
+    variable frame rate, where frame_index / fps would drift.
+    """
+
+    def __init__(self, video_path: Path, size: int = config.VISUAL_INPUT_SIZE, batch_size: int = config.VISUAL_BATCH_SIZE):
+        self.video_path = Path(video_path)
+        self.size = size
+        self.batch_size = batch_size
+        self.timestamps: list[float] = []
+
+    def __iter__(self) -> Iterator[np.ndarray]:
+        ffmpeg = _require_tool("ffmpeg")
+        frame_bytes = self.size * self.size * 3
+        count = 0
+        # showinfo logs one line per frame to stderr; a temp file (not a pipe)
+        # avoids a deadlock when that log outgrows the OS pipe buffer.
+        with tempfile.TemporaryFile(mode="w+") as log:
+            proc = subprocess.Popen(
+                [
+                    ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "info",
+                    "-i", str(self.video_path),
+                    "-an",
+                    # Squash to a square like SigLIP's own preprocessing (no crop).
+                    "-vf", f"scale={self.size}:{self.size}:flags=bicubic,showinfo",
+                    "-fps_mode", "passthrough",  # never duplicate or drop frames
+                    "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=log,
+            )
+            finished = False
+            try:
+                while buf := proc.stdout.read(frame_bytes * self.batch_size):
+                    n = len(buf) // frame_bytes
+                    count += n
+                    yield np.frombuffer(buf[: n * frame_bytes], np.uint8).reshape(n, self.size, self.size, 3)
+                finished = True
+            finally:
+                if not finished:  # caller stopped early or an error was raised
+                    proc.kill()
+                proc.stdout.close()
+                returncode = proc.wait()
+            log.seek(0)
+            text = log.read()
+        if returncode != 0:
+            raise RuntimeError(f"FFmpeg failed decoding {self.video_path}: {text[-500:]}")
+        times = [float(t) for t in re.findall(r"pts_time:\s*(-?[\d.]+)", text)]
+        if len(times) != count:
+            raise RuntimeError(f"Decoded {count} frames but FFmpeg reported {len(times)} timestamps")
+        self.timestamps = [round(max(t, 0.0), 4) for t in times]
 
 
 def extract_audio(video_path: Path, start: float, end: float, out_path: Path) -> bool:
@@ -174,21 +228,16 @@ def process_video(video_path: str | Path, video_id: str | None = None, force: bo
 
     if manifest_path.exists() and not force:
         existing = json.loads(manifest_path.read_text())
-        if (existing.get("window_seconds"), existing.get("stride_seconds")) == (
-            config.WINDOW_SECONDS,
-            config.STRIDE_SECONDS,
-        ):
+        old = (existing.get("format_version"), existing.get("window_seconds"), existing.get("stride_seconds"))
+        new = (config.FORMAT_VERSION, config.WINDOW_SECONDS, config.STRIDE_SECONDS)
+        if old == new:
             print(f"[preprocess] Manifest already exists, skipping: {manifest_path} (use --force to redo)")
             return manifest_path
-        print(
-            f"[preprocess] Window settings changed ({existing.get('window_seconds')}s/"
-            f"{existing.get('stride_seconds')}s -> {config.WINDOW_SECONDS}s/{config.STRIDE_SECONDS}s); redoing"
-        )
+        print(f"[preprocess] Settings changed (format/window/stride {old} -> {new}); redoing")
     if out_dir.exists():
         shutil.rmtree(out_dir)
 
-    frames_dir, audio_dir = out_dir / "frames", out_dir / "audio"
-    frames_dir.mkdir(parents=True)
+    audio_dir = out_dir / "audio"
     audio_dir.mkdir(parents=True)
 
     info = probe_video(video_path)
@@ -201,15 +250,7 @@ def process_video(video_path: str | Path, video_id: str | None = None, force: bo
     segments: list[Segment] = []
     for i, (start, end) in enumerate(windows):
         midpoint = round((start + end) / 2, 3)
-        frame_rel = audio_rel = None
-
-        if info["has_video"]:
-            frame_file = frames_dir / f"seg_{i:05d}.jpg"
-            if extract_frame(video_path, midpoint, frame_file):
-                frame_rel = str(frame_file.relative_to(out_dir))
-            else:
-                print(f"[preprocess] warning: no frame for segment {i} at {midpoint}s")
-
+        audio_rel = None
         if info["has_audio"]:
             audio_file = audio_dir / f"seg_{i:05d}.wav"
             if extract_audio(video_path, start, end, audio_file):
@@ -217,12 +258,15 @@ def process_video(video_path: str | Path, video_id: str | None = None, force: bo
             else:
                 print(f"[preprocess] warning: no audio for segment {i} ({start}-{end}s)")
 
-        segments.append(Segment(i, video_id, start, end, midpoint, frame_rel, audio_rel))
+        segments.append(Segment(i, video_id, start, end, midpoint, audio_rel))
 
     manifest = {
+        "format_version": config.FORMAT_VERSION,
         "video_id": video_id,
         "source_path": str(video_path),
         "duration": info["duration"],
+        "has_video": info["has_video"],
+        "fps": info["fps"],
         "has_audio": info["has_audio"],
         "window_seconds": config.WINDOW_SECONDS,
         "stride_seconds": config.STRIDE_SECONDS,

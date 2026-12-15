@@ -24,14 +24,20 @@ INDEXES_DIR = PROJECT_ROOT / "indexes"
 
 # Web UI limits (the public demo runs on a shared CPU server)
 UPLOAD_ID_PREFIX = "up"  # only videos with this ID prefix are auto-deleted
-MAX_VIDEO_SECONDS = 180
+# Every frame is embedded (~14 frames/s on an M2 GPU, slower on a CPU server),
+# so indexing time grows with length x frame rate.
+MAX_VIDEO_SECONDS = 60
 MAX_UPLOAD_MB = 200
 UPLOAD_RETENTION_HOURS = 24
 RESULTS_SHOWN = 5
 
-# Segmentation. The stride is also the visual sampling rate (one midpoint
-# frame per window). 10s/5s missed about half the scenes in a fast-cut video,
-# so windows were halved; 50% overlap keeps boundary-crossing events whole.
+# Bump when the processed/index layout changes, so old caches get rebuilt.
+FORMAT_VERSION = 2
+
+# Visual: every decoded frame is embedded, resized to SigLIP's input size.
+# Audio: overlapping windows, since CLAP needs seconds of sound per embedding.
+# 50% overlap keeps sounds that cross a window boundary whole in one window.
+VISUAL_INPUT_SIZE = 224
 WINDOW_SECONDS = 5.0
 STRIDE_SECONDS = 2.5
 AUDIO_SAMPLE_RATE = 48_000  # CLAP expects 48 kHz
@@ -41,7 +47,7 @@ SIGLIP_MODEL_ID = "google/siglip-base-patch16-224"
 CLAP_MODEL_ID = "laion/clap-htsat-unfused"
 
 # Inference
-VISUAL_BATCH_SIZE = 8
+VISUAL_BATCH_SIZE = 32
 AUDIO_BATCH_SIZE = 4
 
 # Retrieval
@@ -52,8 +58,9 @@ AUDIO_BATCH_SIZE = 4
 UNINFORMATIVE_SIMILARITY = 0.90
 RRF_K = 60
 DEFAULT_TOP_K = 10
-# How many candidates to pull from each modality before fusion.
-CANDIDATES_PER_MODALITY = 50
+# Neighboring frames are ~98% identical, so the raw top results are usually
+# one shot repeated. Results closer than this to a better one are dropped.
+MIN_RESULT_GAP_SECONDS = 2.0
 
 
 def get_device(prefer: str | None = None):

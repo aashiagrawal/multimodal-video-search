@@ -15,20 +15,21 @@ import numpy as np
 
 @dataclass
 class ModalityHit:
-    segment_id: int
+    item_id: int  # visual: frame number; audio: window (segment) ID
     rank: int  # 1-based
     score: float  # raw cosine similarity in that model's own space
 
 
 @dataclass
 class SearchResult:
-    segment_id: int
-    start: float
-    end: float
+    frame_id: int
+    timestamp: float  # seconds into the video
     rrf_score: float
-    ranks: dict[str, int]  # modality -> rank, only where retrieved
-    scores: dict[str, float]  # modality -> raw score, only where retrieved
-    frame_path: str | None  # absolute path, for previewing
+    # modality -> rank / raw score, only where searched. Audio values are those
+    # of the window centered closest to this frame.
+    ranks: dict[str, int]
+    scores: dict[str, float]
+    audio_window: tuple[float, float] | None  # (start, end) of that window
 
 
 @dataclass
@@ -37,11 +38,11 @@ class SearchRecord:
     query: str
     timestamp: str  # ISO 8601, local time
     video_id: str
-    settings: dict  # top_k, candidates_per_modality, rrf_k, weights, modalities
+    settings: dict  # top_k, min_gap_seconds, rrf_k, weights, modalities
     provenance: dict  # model IDs + revisions, index metadata, library versions, device
     query_vectors: dict[str, np.ndarray]  # modality -> query embedding
-    modality_hits: dict[str, list[ModalityHit]]  # modality -> ranked candidates
-    results: list[SearchResult]  # fused, best first
+    modality_hits: dict[str, list[ModalityHit]]  # modality -> full ranking, best first
+    results: list[SearchResult]  # fused, spread out, best first
     latency_ms: dict[str, float] = field(default_factory=dict)
 
 
