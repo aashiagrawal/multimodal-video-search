@@ -30,6 +30,7 @@ class SearchResult:
     ranks: dict[str, int]
     scores: dict[str, float]
     audio_window: tuple[float, float] | None  # (start, end) of that window
+    match_probability: float | None = None  # SigLIP's calibrated P(match), visual only
 
 
 @dataclass

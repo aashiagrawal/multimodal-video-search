@@ -18,12 +18,21 @@ def format_timestamp(seconds: float) -> str:
     return f"{h}:{m:02d}:{sec}" if h else f"{m}:{sec}"
 
 
-def modality_cell(result: SearchResult, modality: str) -> str:
-    """'#1 (0.142)' if the modality was searched, '–' if not. Audio rank and
-    score belong to the 5s window around the frame."""
-    if modality not in result.ranks:
+def format_probability(p: float | None) -> str:
+    """0.9547 -> '95.5%', 0.0054 -> '0.5%', 3e-5 -> '<0.1%', None -> '–'."""
+    if p is None:
         return "–"
-    return f"#{result.ranks[modality]} ({result.scores[modality]:.3f})"
+    return "<0.1%" if p < 0.001 else f"{p:.1%}"
+
+
+def cosine_cell(result: SearchResult, modality: str) -> str:
+    """Raw cosine similarity, or '–' if the modality wasn't searched. Audio
+    scores belong to the 5s window around the frame."""
+    return f"{result.scores[modality]:.3f}" if modality in result.scores else "–"
+
+
+def rank_cell(result: SearchResult, modality: str) -> str:
+    return f"#{result.ranks[modality]}" if modality in result.ranks else "–"
 
 
 def result_rows(record: SearchRecord) -> list[list]:
@@ -31,15 +40,27 @@ def result_rows(record: SearchRecord) -> list[list]:
         [
             i,
             format_timestamp(r.timestamp),
+            format_probability(r.match_probability),
+            cosine_cell(r, "visual"),
+            rank_cell(r, "visual"),
+            cosine_cell(r, "audio"),
+            rank_cell(r, "audio"),
             round(r.rrf_score, 4),
-            modality_cell(r, "visual"),
-            modality_cell(r, "audio"),
         ]
         for i, r in enumerate(record.results, start=1)
     ]
 
 
-RESULT_HEADERS = ["Rank", "Time", "Fused score", "Frame rank (score)", "Audio window rank (score)"]
+RESULT_HEADERS = [
+    "Rank",
+    "Time",
+    "P(match)",
+    "Visual cosine",
+    "Frame rank",
+    "Audio cosine",
+    "Audio window rank",
+    "Fused score",
+]
 
 
 def history_rows(records: list[SearchRecord]) -> list[list]:
@@ -52,10 +73,11 @@ def history_rows(records: list[SearchRecord]) -> list[list]:
                 rec.query,
                 "+".join(rec.settings["modalities"]),
                 format_timestamp(top.timestamp) if top else "–",
+                format_probability(top.match_probability) if top else "–",
                 rec.latency_ms.get("total"),
             ]
         )
     return rows
 
 
-HISTORY_HEADERS = ["#", "Query", "Searched", "Top match", "Latency (ms)"]
+HISTORY_HEADERS = ["#", "Query", "Searched", "Top match", "P(match)", "Latency (ms)"]

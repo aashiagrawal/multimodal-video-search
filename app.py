@@ -29,6 +29,7 @@ from src.preprocessing.video_processor import (
 from src.retrieval.display import (
     HISTORY_HEADERS,
     RESULT_HEADERS,
+    format_probability,
     format_timestamp,
     history_rows,
     result_rows,
@@ -142,13 +143,20 @@ def on_search(query, mode, session):
     record = searcher.search(query, top_k=config.RESULTS_SHOWN, modalities=requested)
     session["last"] = record
     frames = [
-        (str(searcher.frame_image(r.frame_id)), f"#{i} · {format_timestamp(r.timestamp)}")
+        (
+            str(searcher.frame_image(r.frame_id)),
+            f"#{i} · {format_timestamp(r.timestamp)}"
+            + (f" · P(match) {format_probability(r.match_probability)}" if r.match_probability is not None else ""),
+        )
         for i, r in enumerate(record.results, start=1)
     ]
     top = record.results[0]
     lat = record.latency_ms
+    scores = ", ".join(f"{m} cosine {s:.3f}" for m, s in top.scores.items())
+    if top.match_probability is not None:
+        scores += f", **P(match) {format_probability(top.match_probability)}**"
     summary = (
-        f"Best match at **{format_timestamp(top.timestamp)}** · searched "
+        f"Best match at **{format_timestamp(top.timestamp)}** ({scores}) · searched "
         f"{' + '.join(record.settings['modalities'])} over {searcher.num_frames:,} frames · "
         f"{lat['total']:.0f} ms (encode {sum(v for k, v in lat.items() if k.endswith('_encode')):.0f} ms, "
         f"search {sum(v for k, v in lat.items() if k.endswith('_search')):.2f} ms, "
@@ -212,7 +220,13 @@ with gr.Blocks(title="Multimodal Video Search") as demo:
             )
             summary = gr.Markdown()
 
-    gr.Markdown("### Top matches (click a row to view its frame)")
+    gr.Markdown(
+        "### Top matches (click a row to view its frame)\n"
+        "**Cosine** is the raw similarity between your query and the frame (or its 5s of audio). "
+        "Text-image cosines are small even for strong matches, so **P(match)** converts the visual "
+        "cosine into SigLIP's own calibrated probability: sigmoid(scale × cosine + bias), with the "
+        "scale and bias learned in training. Audio has no calibrated probability (CLAP has no learned bias)."
+    )
     results = gr.Dataframe(headers=RESULT_HEADERS, interactive=False, wrap=True)
     gr.Markdown("### Your searches this session")
     history = gr.Dataframe(headers=HISTORY_HEADERS, interactive=False, wrap=True)

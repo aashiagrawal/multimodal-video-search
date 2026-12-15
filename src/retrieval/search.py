@@ -107,6 +107,11 @@ class Searcher:
                 m: {
                     "model_id": self.index_meta[m]["model_id"],
                     "revision": _model_revision(self.index_meta[m]["model_id"]),
+                    **(
+                        {"logit_scale": self.encoders[m].logit_scale, "logit_bias": self.encoders[m].logit_bias}
+                        if m == "visual"
+                        else {}
+                    ),
                 }
                 for m in self.encoders
             },
@@ -222,6 +227,11 @@ class Searcher:
                     ranks=dict(hit.ranks),
                     scores=scores,
                     audio_window=(self.windows[w]["start"], self.windows[w]["end"]) if w is not None else None,
+                    match_probability=(
+                        float(self.encoders["visual"].match_probability(scores["visual"]))
+                        if "visual" in scores
+                        else None
+                    ),
                 )
             )
         latency["total"] = _ms(t_total)

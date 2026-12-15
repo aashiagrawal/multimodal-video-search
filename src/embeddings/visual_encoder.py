@@ -54,5 +54,22 @@ class VisualEncoder:
         return to_normalized_numpy(feats)
 
     @property
+    def logit_scale(self) -> float:
+        return float(self.model.logit_scale.exp())
+
+    @property
+    def logit_bias(self) -> float:
+        return float(self.model.logit_bias)
+
+    def match_probability(self, cosine):
+        """SigLIP's calibrated P(text matches image) = sigmoid(scale * cos + bias).
+
+        SigLIP is trained with a per-pair sigmoid loss, so this is the model's
+        own match probability. Raw text-image cosines are small (~0.1 for a
+        strong match) because of the modality gap; this puts them on a 0-1 scale.
+        """
+        return 1.0 / (1.0 + np.exp(-(self.logit_scale * np.asarray(cosine) + self.logit_bias)))
+
+    @property
     def dim(self) -> int:
         return int(self.model.config.vision_config.hidden_size)
