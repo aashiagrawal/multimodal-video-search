@@ -6,11 +6,17 @@ from src.retrieval.history import SearchRecord, SearchResult
 
 
 def format_timestamp(seconds: float) -> str:
-    """75.5 -> '1:15', 3725 -> '1:02:05'."""
-    total = int(round(seconds))
-    h, rem = divmod(total, 3600)
-    m, s = divmod(rem, 60)
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+    """75 -> '1:15', 12.5 -> '0:12.5', 3725 -> '1:02:05'.
+
+    Tenths are shown only when present: with a 2.5s stride, every other window
+    boundary falls on a half second, and rounding would misstate clip lengths.
+    """
+    tenths = round(seconds * 10)
+    h, rem = divmod(tenths, 36000)
+    m, rem = divmod(rem, 600)
+    s, frac = divmod(rem, 10)
+    sec = f"{s:02d}.{frac}" if frac else f"{s:02d}"
+    return f"{h}:{m:02d}:{sec}" if h else f"{m}:{sec}"
 
 
 def format_range(start: float, end: float) -> str:
