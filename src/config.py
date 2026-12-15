@@ -9,6 +9,12 @@ from pathlib import Path
 # before torch is imported anywhere.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
+# PyTorch and faiss-cpu each bundle their own libomp.dylib; loading both in one
+# process makes OpenMP abort. Allowing the duplicate is the standard workaround.
+# Because OpenMP calls it unsafe, build_indexes verifies every index against a
+# numpy reference search (see _verify_against_numpy).
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 VIDEOS_DIR = DATA_DIR / "videos"
