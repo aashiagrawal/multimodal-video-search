@@ -1,0 +1,89 @@
+/* Dark, glassy look for the Gradio app. Class names prefixed vq- are ours. */
+:root { --vq-a: #8b5cf6; --vq-b: #22d3ee; --vq-card: rgba(22, 26, 38, 0.72); --vq-line: rgba(255, 255, 255, 0.08); }
+
+body, gradio-app {
+  background:
+    radial-gradient(900px 500px at 10% -10%, rgba(139, 92, 246, 0.22), transparent 60%),
+    radial-gradient(800px 500px at 100% 0%, rgba(34, 211, 238, 0.14), transparent 60%),
+    #0b0d12 !important;
+  background-attachment: fixed !important;
+}
+.gradio-container { max-width: 1280px !important; background: transparent !important; }
+footer { display: none !important; }
+
+/* Hero */
+.vq-hero { padding: 28px 4px 8px; }
+.vq-hero-title {
+  font-size: 46px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05;
+  /* background-image (not the shorthand) + !important: Gradio's HTML styles
+     reset backgrounds, which leaves clipped text invisible. */
+  background-image: linear-gradient(90deg, #fff 0%, #c4b5fd 45%, var(--vq-b) 100%) !important;
+  -webkit-background-clip: text !important; background-clip: text !important;
+  color: transparent; display: inline-block;
+}
+.vq-hero-sub { margin-top: 12px; max-width: 760px; color: #a1a7b8; font-size: 16px; line-height: 1.55; }
+.vq-pills { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+.vq-pill {
+  font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; color: #d8dcff;
+  background: rgba(139, 92, 246, 0.12); border: 1px solid rgba(139, 92, 246, 0.35);
+}
+
+/* Panels: give Gradio columns a glass-card look */
+.vq-panel {
+  background: var(--vq-card) !important; border: 1px solid var(--vq-line) !important;
+  border-radius: 18px !important; padding: 18px !important; backdrop-filter: blur(8px);
+}
+.vq-step { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #c4b5fd; }
+
+/* Buttons */
+.vq-go button, button.vq-go {
+  background: linear-gradient(90deg, var(--vq-a), var(--vq-b)) !important; color: #0b0d12 !important;
+  font-weight: 800 !important; border: none !important; box-shadow: 0 8px 30px rgba(139, 92, 246, 0.35);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.vq-go button:hover, button.vq-go:hover { transform: translateY(-1px); box-shadow: 0 10px 36px rgba(34, 211, 238, 0.35); }
+
+/* Our HTML cards */
+.vq-card {
+  background: var(--vq-card); border: 1px solid var(--vq-line); border-radius: 16px;
+  padding: 16px 18px; color: #e6e8ef;
+}
+.vq-label { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #8a90a2; margin-bottom: 10px; }
+.vq-muted { color: #8a90a2; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.vq-ready { color: #4ade80; font-weight: 700; font-size: 13px; margin-bottom: 12px; }
+.vq-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.vq-stat { background: rgba(255, 255, 255, 0.03); border: 1px solid var(--vq-line); border-radius: 12px; padding: 10px; text-align: center; }
+.vq-stat-v { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.vq-stat-l { font-size: 11px; color: #8a90a2; margin-top: 2px; }
+.vq-verdict { margin-top: 12px; font-size: 13px; padding: 8px 12px; border-radius: 10px; }
+.vq-ok { background: rgba(74, 222, 128, 0.1); color: #86efac; border: 1px solid rgba(74, 222, 128, 0.3); }
+.vq-warn { background: rgba(251, 191, 36, 0.08); color: #fcd34d; border: 1px solid rgba(251, 191, 36, 0.3); }
+.vq-bad { background: rgba(248, 113, 113, 0.08); color: #fca5a5; border: 1px solid rgba(248, 113, 113, 0.3); }
+
+.vq-best-time {
+  font-size: 64px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums;
+  background-image: linear-gradient(90deg, #fff, #c4b5fd) !important;
+  -webkit-background-clip: text !important; background-clip: text !important; color: transparent; display: inline-block;
+}
+.vq-best-p { display: flex; align-items: baseline; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.vq-big { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.vq-badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+.vq-meter { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); overflow: hidden; margin-top: 10px; }
+.vq-meter > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--vq-a), var(--vq-b)); }
+.vq-meter-na { opacity: 0.3; }
+.vq-details { margin-top: 14px; font-size: 13px; color: #a1a7b8; line-height: 1.7; }
+.vq-latency { margin-top: 12px; font-size: 12px; color: #6b7183; }
+
+.vq-row { display: grid; grid-template-columns: 30px 64px 1fr 58px 170px; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--vq-line); font-variant-numeric: tabular-nums; }
+.vq-row:first-of-type { border-top: none; }
+.vq-row .vq-meter { margin-top: 0; }
+.vq-rank { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 13px; background: rgba(139, 92, 246, 0.18); color: #ddd6fe; }
+.vq-row:first-of-type .vq-rank { background: linear-gradient(135deg, var(--vq-a), var(--vq-b)); color: #0b0d12; }
+.vq-row-time { font-weight: 700; }
+.vq-row-p { font-weight: 700; text-align: right; }
+.vq-row-cos { font-size: 12px; color: #8a90a2; text-align: right; }
+
+.vq-timeline { width: 100%; height: auto; display: block; }
+
+/* Gallery: dark backdrop so frames pop */
+.vq-gallery { border-radius: 16px !important; overflow: hidden; }

@@ -36,6 +36,30 @@ from src.retrieval.display import (
 )
 from src.retrieval.history import InMemorySearchHistory
 from src.retrieval.search import Searcher
+from src.ui import components as ui
+
+STYLES = (Path(__file__).parent / "src" / "ui" / "styles.css").read_text()
+THEME = gr.themes.Base(
+    primary_hue="violet",
+    secondary_hue="cyan",
+    neutral_hue="slate",
+    font=[gr.themes.GoogleFont("Inter"), "system-ui", "sans-serif"],
+    font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "monospace"],
+)
+# Always render in dark mode: the styling is designed for it.
+FORCE_DARK = """() => {
+  const url = new URL(window.location);
+  if (url.searchParams.get('__theme') !== 'dark') {
+    url.searchParams.set('__theme', 'dark');
+    window.location.replace(url.href);
+  }
+}"""
+EXAMPLE_QUERIES = [
+    "the Eiffel Tower at night",
+    "pastries in a display case",
+    "a person playing the harp",
+    "a dog barking",
+]
 
 MODES = {
     "Auto": None,  # every modality not flagged uninformative at index time
@@ -110,21 +134,12 @@ def on_index(video_path, session, progress=gr.Progress()):
     session.update(searcher=searcher, last=None)
 
     manifest = load_manifest(vid)
-    audio_meta = searcher.index_meta.get("audio")
-    if audio_meta is None:
-        audio_note = "no audio track, so searches are **visual only**"
-    elif not audio_meta.get("informative", True):
-        audio_note = (
-            f"the audio sounds the same throughout (similarity {audio_meta['mean_pairwise_similarity']:.2f}, "
-            "e.g. one music track), so **Auto** searches **visual only**"
-        )
-    else:
-        audio_note = "audio varies across the video, so **Auto** searches **visual + audio**"
-    status = (
-        f"**Indexed** {format_timestamp(manifest['duration'])} of video: "
-        f"{searcher.num_frames:,} frames embedded"
-        + (f", audio in {len(manifest['segments'])} overlapping {config.WINDOW_SECONDS:g}s windows" if audio_meta else "")
-        + f". Audio check: {audio_note}."
+    status = ui.status_card(
+        manifest["duration"],
+        searcher.num_frames,
+        manifest.get("fps"),
+        searcher.index_meta.get("audio"),
+        len(manifest["segments"]),
     )
     return session, status, gr.update(interactive=True), gr.update(interactive=True)
 
@@ -150,22 +165,20 @@ def on_search(query, mode, session):
         )
         for i, r in enumerate(record.results, start=1)
     ]
-    top = record.results[0]
-    lat = record.latency_ms
-    scores = ", ".join(f"{m} cosine {s:.3f}" for m, s in top.scores.items())
-    if top.match_probability is not None:
-        scores += f", **P(match) {format_probability(top.match_probability)}**"
-    summary = (
-        f"Best match at **{format_timestamp(top.timestamp)}** ({scores}) · searched "
-        f"{' + '.join(record.settings['modalities'])} over {searcher.num_frames:,} frames · "
-        f"{lat['total']:.0f} ms (encode {sum(v for k, v in lat.items() if k.endswith('_encode')):.0f} ms, "
-        f"search {sum(v for k, v in lat.items() if k.endswith('_search')):.2f} ms, "
-        f"fusion {lat['fusion']:.2f} ms, spread {lat['spread']:.2f} ms)"
-    )
+    duration = load_manifest(searcher.video_id)["duration"]
     return (
         session,
+        gr.update(visible=True),
         gr.update(value=frames, selected_index=0),
-        summary,
+        ui.best_match_card(record, searcher.num_frames),
+        ui.timeline(
+            record,
+            searcher.frame_times,
+            searcher.windows,
+            duration,
+            {m: enc.logit_scale for m, enc in searcher.encoders.items()},
+        ),
+        ui.result_list(record),
         result_rows(record),
         history_rows(session["history"].list()),
     )
@@ -183,61 +196,77 @@ def on_pick_result(session, evt: gr.SelectData):
 
 with gr.Blocks(title="Multimodal Video Search") as demo:
     session = gr.State(None)
+    gr.HTML(ui.hero())
 
-    gr.Markdown(
-        "# Multimodal Video Search\n"
-        "Upload a short video, then describe a moment in plain English, like *a dog barking* or "
-        "*people dancing in a plaza*. Every frame is embedded with **SigLIP**, and the audio "
-        f"with **CLAP** in overlapping {config.WINDOW_SECONDS:g}s windows. Your query is matched "
-        "in each space separately, the rankings are merged with reciprocal rank fusion, and "
-        f"results are kept at least {config.MIN_RESULT_GAP_SECONDS:g}s apart so each is a different moment.\n\n"
-        f"Videos up to {format_timestamp(config.MAX_VIDEO_SECONDS)}. "
-        f"Uploads are deleted after {config.UPLOAD_RETENTION_HOURS} hours, and your search "
-        "history is only kept for this browser session."
-    )
-
-    with gr.Row():
-        with gr.Column(scale=1):
-            video_in = gr.Video(label="1. Upload a video", sources=["upload"])
-            index_btn = gr.Button("Index video", variant="primary")
-            status = gr.Markdown()
-        with gr.Column(scale=1):
-            query = gr.Textbox(
-                label="2. Describe a moment",
-                placeholder="e.g. pastries in a display case",
-                interactive=False,
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=5, elem_classes="vq-panel"):
+            gr.HTML('<div class="vq-step">① Upload a video</div>')
+            video_in = gr.Video(label="Video", sources=["upload"], show_label=False, height=360)
+            index_btn = gr.Button("Index video", elem_classes="vq-go")
+            gr.HTML(
+                f'<div class="vq-muted" style="font-size:12px">Up to {format_timestamp(config.MAX_VIDEO_SECONDS)}. '
+                f"Uploads are deleted after {config.UPLOAD_RETENTION_HOURS}h; search history lives only in this tab.</div>"
             )
+            status = gr.HTML()
+        with gr.Column(scale=7, elem_classes="vq-panel"):
+            gr.HTML('<div class="vq-step">② Describe a moment</div>')
             with gr.Row():
-                mode = gr.Radio(list(MODES), value="Auto", label="Search using", scale=3)
-                search_btn = gr.Button("Search", variant="primary", interactive=False, scale=1)
-            frames = gr.Gallery(
-                label="Matching frames",
-                columns=config.RESULTS_SHOWN,
-                preview=True,
-                object_fit="contain",
-                height=480,
-                interactive=False,
+                query = gr.Textbox(
+                    show_label=False,
+                    placeholder="e.g. the Arc de Triomphe at night",
+                    interactive=False,
+                    scale=5,
+                    lines=1,
+                )
+                search_btn = gr.Button("Search", elem_classes="vq-go", interactive=False, scale=1, min_width=120)
+            gr.Examples(EXAMPLE_QUERIES, inputs=[query], label="Try")
+            mode = gr.Radio(list(MODES), value="Auto", label="Search using")
+            gr.HTML(
+                '<div class="vq-muted" style="font-size:12px;line-height:1.6">'
+                "<b>Auto</b> skips audio when it sounds the same all the way through (e.g. one music track). "
+                f"Results are kept at least {config.MIN_RESULT_GAP_SECONDS:g}s apart so each is a different moment.</div>"
             )
-            summary = gr.Markdown()
 
-    gr.Markdown(
-        "### Top matches (click a row to view its frame)\n"
-        "**Cosine** is the raw similarity between your query and the frame (or its 5s of audio). "
-        "Text-image cosines are small even for strong matches, so **P(match)** converts the visual "
-        "cosine into SigLIP's own calibrated probability: sigmoid(scale × cosine + bias), with the "
-        "scale and bias learned in training. Audio has no calibrated probability (CLAP has no learned bias)."
-    )
-    results = gr.Dataframe(headers=RESULT_HEADERS, interactive=False, wrap=True)
-    gr.Markdown("### Your searches this session")
-    history = gr.Dataframe(headers=HISTORY_HEADERS, interactive=False, wrap=True)
+    with gr.Column(visible=False) as results_area:
+        with gr.Row(equal_height=False):
+            with gr.Column(scale=7):
+                frames = gr.Gallery(
+                    show_label=False,
+                    columns=config.RESULTS_SHOWN,
+                    preview=True,
+                    object_fit="contain",
+                    height=520,
+                    interactive=False,
+                    elem_classes="vq-gallery",
+                )
+            with gr.Column(scale=5):
+                best = gr.HTML()
+                ranked = gr.HTML()
+        timeline = gr.HTML()
+        with gr.Accordion("Score details", open=False):
+            gr.Markdown(
+                "**Cosine** is the raw similarity between your query and the frame (or its 5s of audio). "
+                "Text-image cosines are small even for strong matches (the *modality gap*), so **P(match)** "
+                "converts the visual cosine into SigLIP's own calibrated probability: "
+                "sigmoid(scale × cosine + bias), with scale and bias learned in training. "
+                "Audio has no calibrated probability (CLAP has no learned bias). Click a row to view its frame."
+            )
+            results = gr.Dataframe(headers=RESULT_HEADERS, interactive=False, wrap=True)
+        with gr.Accordion("Search history (this tab)", open=False):
+            history = gr.Dataframe(headers=HISTORY_HEADERS, interactive=False, wrap=True)
 
     index_btn.click(on_index, [video_in, session], [session, status, query, search_btn])
     search_inputs = [query, mode, session]
-    search_outputs = [session, frames, summary, results, history]
+    search_outputs = [session, results_area, frames, best, timeline, ranked, results, history]
     search_btn.click(on_search, search_inputs, search_outputs)
     query.submit(on_search, search_inputs, search_outputs)
     results.select(on_pick_result, [session], [frames])
 
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=1).launch(max_file_size=f"{config.MAX_UPLOAD_MB}mb")
+    demo.queue(default_concurrency_limit=1).launch(
+        max_file_size=f"{config.MAX_UPLOAD_MB}mb",
+        theme=THEME,
+        css=STYLES,
+        js=FORCE_DARK,
+    )
