@@ -35,6 +35,11 @@ VISUAL_BATCH_SIZE = 8
 AUDIO_BATCH_SIZE = 4
 
 # Retrieval
+# A modality whose windows' embeddings have mean pairwise cosine similarity
+# above this is treated as uninformative and left out of default searches.
+# Calibrated on two videos only: music-backed real_clip audio = 0.95,
+# synthetic (beep/noise/silence) audio = 0.54. Revisit with more videos.
+UNINFORMATIVE_SIMILARITY = 0.90
 RRF_K = 60
 DEFAULT_TOP_K = 10
 # How many candidates to pull from each modality before fusion.

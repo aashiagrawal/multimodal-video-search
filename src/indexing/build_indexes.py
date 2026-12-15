@@ -11,14 +11,19 @@ Each index is an IndexIDMap over IndexFlatIP: vectors are stored under their
 manifest segment_id, so a search returns segment IDs directly and they
 resolve to timestamps through the manifest. Segments missing a frame or
 audio clip are simply not added to that modality's index.
+
+Each modality's meta also records whether it is "informative": if every
+window's embedding is nearly identical (e.g. one music track over the whole
+video), that modality can't tell segments apart and only adds noise to fusion,
+so search leaves it out by default.
 """
 
 from __future__ import annotations
 
-import gc
 import json
 import shutil
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -36,14 +41,21 @@ def _paths(video_id: str, modality: str) -> tuple[Path, Path]:
     return d / f"{modality}.faiss", d / f"{modality}_meta.json"
 
 
-def _free_model(encoder) -> None:
-    """Release model memory before loading the next one (unified memory is shared with the GPU)."""
-    import torch
+def _informativeness(embeddings: np.ndarray) -> dict:
+    """Mean cosine similarity between different windows of the same video.
 
-    del encoder
-    gc.collect()
-    if torch.backends.mps.is_available():
-        torch.mps.empty_cache()
+    Near 1.0 means every window looks/sounds the same to the model, so its
+    ranking for any query is effectively arbitrary.
+    """
+    n = len(embeddings)
+    if n < 2:
+        return {"mean_pairwise_similarity": None, "informative": True}
+    sims = embeddings @ embeddings.T
+    mean = float(sims[~np.eye(n, dtype=bool)].mean())
+    return {
+        "mean_pairwise_similarity": round(mean, 4),
+        "informative": mean <= config.UNINFORMATIVE_SIMILARITY,
+    }
 
 
 def _make_index(embeddings: np.ndarray, ids: np.ndarray):
@@ -76,22 +88,24 @@ def _verify_against_numpy(index, embeddings: np.ndarray, ids: np.ndarray, modali
 
 
 def _encode(modality: str, asset_paths: list[Path]) -> np.ndarray:
+    from src.embeddings.registry import get_encoder
+
+    encoder = get_encoder(modality)
     if modality == "visual":
-        from src.embeddings.visual_encoder import VisualEncoder
-
-        encoder = VisualEncoder()
-        emb = encoder.encode_images(asset_paths)
-    else:
-        from src.embeddings.audio_encoder import AudioEncoder
-
-        encoder = AudioEncoder()
-        emb = encoder.encode_audio(asset_paths)
-    _free_model(encoder)
-    return emb
+        return encoder.encode_images(asset_paths)
+    return encoder.encode_audio(asset_paths)
 
 
-def build_indexes(video_id: str, force: bool = False) -> dict[str, Path]:
-    """Embed a preprocessed video's segments and save one index per modality."""
+def build_indexes(
+    video_id: str,
+    force: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, Path]:
+    """Embed a preprocessed video's segments and save one index per modality.
+
+    progress: optional callback receiving status messages (used by the UI).
+    """
+    report = progress or (lambda msg: None)
     import faiss
 
     manifest = load_manifest(video_id)
@@ -113,6 +127,7 @@ def build_indexes(video_id: str, force: bool = False) -> dict[str, Path]:
             print(f"[index] No {modality} assets for '{video_id}'; skipping {modality} index")
             continue
 
+        report(f"Embedding {len(segs)} {'frames' if modality == 'visual' else 'audio clips'}...")
         emb = _encode(modality, [processed / s[key] for s in segs])
         validate_embeddings(emb, modality)
         ids = np.array([s["segment_id"] for s in segs])
@@ -131,6 +146,7 @@ def build_indexes(video_id: str, force: bool = False) -> dict[str, Path]:
                     "num_vectors": int(emb.shape[0]),
                     "window_seconds": manifest["window_seconds"],
                     "stride_seconds": manifest["stride_seconds"],
+                    **_informativeness(emb),
                 },
                 indent=2,
             )

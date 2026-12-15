@@ -10,6 +10,7 @@ Output layout:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -41,6 +42,44 @@ def _require_tool(name: str) -> str:
 def make_video_id(video_path: Path) -> str:
     """Filesystem-safe ID derived from the file name."""
     return re.sub(r"[^A-Za-z0-9_-]+", "_", video_path.stem).strip("_") or "video"
+
+
+def content_video_id(video_path: Path, prefix: str = "vid") -> str:
+    """ID from a hash of the file's bytes: unique per video regardless of its
+    file name, and the same video uploaded twice maps to the same (cached) ID."""
+    h = hashlib.sha256()
+    with open(video_path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return f"{prefix}_{h.hexdigest()[:16]}"
+
+
+def extract_clip(video_path: Path, start: float, end: float, out_path: Path) -> Path:
+    """Cut [start, end) into a browser-playable MP4 (H.264 + AAC).
+
+    Re-encodes rather than stream-copying: copying can only cut on keyframes
+    (so the clip would start early), and many phone/TikTok videos are HEVC,
+    which Chrome and Firefox can't play.
+    """
+    if out_path.exists() and out_path.stat().st_size > 0:
+        return out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_suffix(".tmp.mp4")
+    ok = _run_ffmpeg(
+        [
+            "-ss", f"{start:.3f}",
+            "-to", f"{end:.3f}",
+            "-i", str(video_path),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k",
+            "-movflags", "+faststart",  # metadata up front so playback starts before full download
+            str(tmp),
+        ]
+    )
+    if not ok or not tmp.exists():
+        raise RuntimeError(f"Could not cut clip {start}-{end}s from {video_path}")
+    tmp.replace(out_path)  # atomic: a half-written clip is never served
+    return out_path
 
 
 def probe_video(video_path: Path) -> dict:

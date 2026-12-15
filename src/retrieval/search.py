@@ -1,9 +1,11 @@
 """Milestone 6: natural-language search over one indexed video.
 
-A Searcher loads the indexes and both text encoders once, then answers many
-queries. Each query is embedded separately by SigLIP and CLAP, each embedding
-searches only its own modality's index, and the two ranked lists are fused
-with Reciprocal Rank Fusion. Every search is recorded in an in-memory history.
+A Searcher loads one video's indexes (cheap) and uses the process-wide shared
+text encoders (see embeddings/registry.py), then answers many queries. Each
+query is embedded separately by SigLIP and CLAP, each embedding searches only
+its own modality's index, and the ranked lists are fused with Reciprocal Rank
+Fusion. Modalities flagged uninformative at index time are skipped by default.
+Every search is recorded in an in-memory history.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ def _ms(start: float) -> float:
 
 
 class Searcher:
-    def __init__(self, video_id: str, history: SearchHistoryStore | None = None, device=None):
+    def __init__(self, video_id: str, history: SearchHistoryStore | None = None):
         import faiss
         import torch
         import transformers
@@ -60,16 +62,10 @@ class Searcher:
         if not self.indexes:
             raise FileNotFoundError(f"No indexes for '{video_id}'. Build them first.")
 
-        # Load only the text encoders we have an index for.
-        self.encoders = {}
-        if "visual" in self.indexes:
-            from src.embeddings.visual_encoder import VisualEncoder
+        # Shared, process-wide encoders; only for modalities this video has.
+        from src.embeddings.registry import get_encoder
 
-            self.encoders["visual"] = VisualEncoder(device=device)
-        if "audio" in self.indexes:
-            from src.embeddings.audio_encoder import AudioEncoder
-
-            self.encoders["audio"] = AudioEncoder(device=device)
+        self.encoders = {m: get_encoder(m) for m in self.indexes}
 
         self.provenance = {
             "models": {
@@ -92,6 +88,14 @@ class Searcher:
     def available_modalities(self) -> tuple[str, ...]:
         return tuple(self.indexes)
 
+    @property
+    def default_modalities(self) -> tuple[str, ...]:
+        """Modalities used when a search doesn't specify any: every indexed
+        modality except ones flagged uninformative at index time (e.g. audio
+        that is one music track throughout). Falls back to all if none pass."""
+        informative = tuple(m for m in self.indexes if self.index_meta[m].get("informative", True))
+        return informative or self.available_modalities
+
     def search(
         self,
         query: str,
@@ -103,11 +107,11 @@ class Searcher:
     ) -> SearchRecord:
         """Search one query and return (and record) its SearchRecord.
 
-        modalities: which indexes to search (default: all available).
+        modalities: which indexes to search (default: default_modalities).
         weights:    RRF weight per modality (default 1.0 each).
         candidates: how many hits to pull from each index before fusing.
         """
-        modalities = tuple(m for m in (modalities or self.available_modalities) if m in self.indexes)
+        modalities = tuple(m for m in (modalities or self.default_modalities) if m in self.indexes)
         if not modalities:
             raise ValueError(f"None of the requested modalities are indexed; available: {self.available_modalities}")
         weights = {m: (weights or {}).get(m, 1.0) for m in modalities}
