@@ -95,11 +95,15 @@ def status_card(
 def transcript_list(segments: list[dict]) -> str:
     if not segments:
         return '<div class="vq-muted">No speech was found in this video.</div>'
+    note = (
+        '<div class="vq-muted" style="font-size:12px;margin-bottom:6px">Everything Whisper heard in this video. '
+        "Speech search matches these sentences by exact keywords.</div>"
+    )
     rows = "".join(
         f'<div class="vq-tr"><span class="vq-tr-t">{format_timestamp(s["start"])}</span>{html.escape(s["text"])}</div>'
         for s in segments
     )
-    return f'<div class="vq-transcript">{rows}</div>'
+    return f'{note}<div class="vq-transcript">{rows}</div>'
 
 
 def _meter(p: float | None) -> str:
@@ -128,6 +132,9 @@ def best_match_card(record: SearchRecord, num_frames: int) -> str:
         details.append(f"audio cosine <b>{top.scores['audio']:.3f}</b> · window {format_timestamp(a)}–{format_timestamp(b)} rank #{top.ranks['audio']}")
     if top.speech:
         details.append(f"speech BM25 <b>{top.scores['transcript']:.2f}</b> · rank #{top.ranks['transcript']}<br>{_speech_line(top.speech)}")
+    elif "transcript" in record.settings["modalities"] and not record.modality_hits.get("transcript"):
+        # Keyword search: no spoken word matched any query word (synonyms don't count).
+        details.append('<span class="vq-muted">speech: no spoken words match your query</span>')
     lat = record.latency_ms
     return f"""
 <div class="vq-card vq-best">

@@ -156,7 +156,7 @@ def on_index(video_path, session, progress=gr.Progress()):
         status,
         gr.update(interactive=True),
         gr.update(interactive=True),
-        gr.update(visible=True, label=f"Transcript ({len(segments)} segments)"),
+        gr.update(visible=True, label=f"Full transcript ({len(segments)} segments, not search results)"),
         transcript,
     )
 
