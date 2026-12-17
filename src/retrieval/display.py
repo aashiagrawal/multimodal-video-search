@@ -31,6 +31,10 @@ def cosine_cell(result: SearchResult, modality: str) -> str:
     return f"{result.scores[modality]:.3f}" if modality in result.scores else "–"
 
 
+def bm25_cell(result: SearchResult) -> str:
+    return f"{result.scores['transcript']:.2f}" if "transcript" in result.scores else "–"
+
+
 def rank_cell(result: SearchResult, modality: str) -> str:
     return f"#{result.ranks[modality]}" if modality in result.ranks else "–"
 
@@ -45,6 +49,9 @@ def result_rows(record: SearchRecord) -> list[list]:
             rank_cell(r, "visual"),
             cosine_cell(r, "audio"),
             rank_cell(r, "audio"),
+            bm25_cell(r),
+            rank_cell(r, "transcript"),
+            r.speech["text"] if r.speech else "–",
             round(r.rrf_score, 4),
         ]
         for i, r in enumerate(record.results, start=1)
@@ -59,6 +66,9 @@ RESULT_HEADERS = [
     "Frame rank",
     "Audio cosine",
     "Audio window rank",
+    "Speech BM25",
+    "Speech rank",
+    "Speech",
     "Fused score",
 ]
 
@@ -71,7 +81,7 @@ def history_rows(records: list[SearchRecord]) -> list[list]:
             [
                 rec.query_id,
                 rec.query,
-                "+".join(rec.settings["modalities"]),
+                "+".join("speech" if m == "transcript" else m for m in rec.settings["modalities"]),
                 format_timestamp(top.timestamp) if top else "–",
                 format_probability(top.match_probability) if top else "–",
                 rec.latency_ms.get("total"),

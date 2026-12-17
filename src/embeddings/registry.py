@@ -22,10 +22,14 @@ def _load(modality: str):
         from src.embeddings.audio_encoder import AudioEncoder
 
         return AudioEncoder()
+    if modality == "transcript":
+        from src.transcription.transcriber import Transcriber
+
+        return Transcriber()
     raise ValueError(f"Unknown modality: {modality}")
 
 
 def get_encoder(modality: str):
-    """Shared encoder for 'visual' (SigLIP) or 'audio' (CLAP)."""
+    """Shared model for 'visual' (SigLIP), 'audio' (CLAP), or 'transcript' (Whisper)."""
     with _lock:  # two UI requests arriving together must not load a model twice
         return _load(modality)

@@ -15,9 +15,9 @@ import numpy as np
 
 @dataclass
 class ModalityHit:
-    item_id: int  # visual: frame number; audio: window (segment) ID
+    item_id: int  # visual: frame number; audio: window ID; transcript: speech segment ID
     rank: int  # 1-based
-    score: float  # raw cosine similarity in that model's own space
+    score: float  # visual/audio: cosine similarity in that model's space; transcript: BM25 score
 
 
 @dataclass
@@ -31,6 +31,9 @@ class SearchResult:
     scores: dict[str, float]
     audio_window: tuple[float, float] | None  # (start, end) of that window
     match_probability: float | None = None  # SigLIP's calibrated P(match), visual only
+    # Sentence being spoken at this frame, if transcript search matched it:
+    # {"start", "end", "text", "matched_terms"}
+    speech: dict | None = None
 
 
 @dataclass

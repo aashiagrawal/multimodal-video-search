@@ -3,12 +3,14 @@
 A Searcher loads one video's indexes (cheap) and uses the process-wide shared
 text encoders (see embeddings/registry.py), then answers many queries.
 
-Results are individual frames. Each query is embedded separately by SigLIP and
-CLAP and searched only in its own modality's index:
-  - visual ranks every frame directly;
-  - audio ranks the 5s windows, and each frame takes the rank of the window
-    centered closest to it.
-The two rankings are fused with Reciprocal Rank Fusion, then spread out in time
+Results are individual frames. Each modality is searched separately:
+  - visual (SigLIP embeddings) ranks every frame directly;
+  - audio (CLAP embeddings) ranks the 5s windows;
+  - transcript (BM25 keywords) ranks the Whisper speech segments.
+Audio windows and speech segments are time spans: each frame takes the rank
+of the span covering it (the window centered closest to it; the sentence
+being spoken at that moment). The rankings are fused with Reciprocal Rank
+Fusion, then spread out in time
 (temporal non-maximum suppression) so the top results are different moments,
 not neighboring copies of one shot. Modalities flagged uninformative at index
 time are skipped by default. Every search is recorded in an in-memory history.
@@ -23,7 +25,8 @@ from pathlib import Path
 import numpy as np
 
 from src import config
-from src.indexing.build_indexes import MODALITIES, frame_times_path, load_index
+from src.indexing.build_indexes import MODALITIES, frame_times_path, load_index, load_transcript
+from src.retrieval.bm25 import BM25
 from src.preprocessing.video_processor import extract_frame, load_manifest
 from src.retrieval.fusion import fuse_ranks
 from src.retrieval.history import (
@@ -64,6 +67,10 @@ def spread_out(hits: list, times: np.ndarray, top_k: int, min_gap: float) -> lis
     return kept
 
 
+# Modalities whose items are time spans rather than frames.
+SPAN_MODALITIES = ("audio", "transcript")
+
+
 class Searcher:
     def __init__(self, video_id: str, history: SearchHistoryStore | None = None):
         import faiss
@@ -77,6 +84,7 @@ class Searcher:
         self.windows = {s["segment_id"]: s for s in manifest["segments"]}
         self.processed_dir = config.processed_dir_for(video_id)
 
+        # Dense indexes (FAISS).
         self.indexes, self.index_meta = {}, {}
         for modality in MODALITIES:
             loaded = load_index(video_id, modality)
@@ -85,36 +93,66 @@ class Searcher:
         if "visual" not in self.indexes:
             # Results are frames, so the visual index defines what can be returned.
             raise FileNotFoundError(f"No visual index for '{video_id}'. Build indexes first.")
-
-        # Frame number -> timestamp, and -> the audio window centered closest to it.
         self.frame_times = np.load(frame_times_path(video_id))
-        ids = np.array(sorted(self.windows))
-        mids = np.array([self.windows[i]["midpoint"] for i in ids])
-        self.frame_window = ids[np.abs(self.frame_times[:, None] - mids[None, :]).argmin(axis=1)]
-        # Each window's representative frame (closest to its midpoint), used
-        # when searching by audio alone.
-        self.window_frame = {
-            int(w): int(np.abs(self.frame_times - m).argmin()) for w, m in zip(ids, mids)
-        }
 
-        # Shared, process-wide encoders; only for modalities this video has.
+        # Sparse index (BM25 over transcript segments), rebuilt from text in ms.
+        self.speech_segments: dict[int, dict] = {}
+        self.bm25: BM25 | None = None
+        loaded = load_transcript(video_id)
+        if loaded is not None:
+            segments, self.index_meta["transcript"] = loaded
+            self.speech_segments = {seg["segment_id"]: seg for seg in segments}
+            if segments:
+                self.bm25 = BM25([seg["text"] for seg in segments])
+                self._bm25_ids = [seg["segment_id"] for seg in segments]
+
+        # Span modalities: frame -> covering span (-1 if none), and span ->
+        # representative frame (used when visual isn't searched).
+        self.frame_span: dict[str, np.ndarray] = {}
+        self.span_frame: dict[str, dict[int, int]] = {}
+        if "audio" in self.indexes:
+            ids = np.array(sorted(self.windows))
+            mids = np.array([self.windows[i]["midpoint"] for i in ids])
+            self.frame_span["audio"] = ids[np.abs(self.frame_times[:, None] - mids[None, :]).argmin(axis=1)]
+            self.span_frame["audio"] = {int(w): int(np.abs(self.frame_times - m).argmin()) for w, m in zip(ids, mids)}
+        if self.bm25 is not None:
+            covering = np.full(len(self.frame_times), -1)
+            for seg_id in sorted(self.speech_segments, reverse=True):  # earlier segment wins an overlap
+                seg = self.speech_segments[seg_id]
+                covering[(self.frame_times >= seg["start"]) & (self.frame_times <= seg["end"])] = seg_id
+            self.frame_span["transcript"] = covering
+            # Show the frame where the sentence starts being spoken.
+            self.span_frame["transcript"] = {
+                sid: int(min(np.searchsorted(self.frame_times, seg["start"]), len(self.frame_times) - 1))
+                for sid, seg in self.speech_segments.items()
+            }
+
+        # Shared, process-wide encoders; only for dense modalities this video has.
         from src.embeddings.registry import get_encoder
 
         self.encoders = {m: get_encoder(m) for m in self.indexes}
 
+        models = {
+            m: {
+                "model_id": self.index_meta[m]["model_id"],
+                "revision": _model_revision(self.index_meta[m]["model_id"]),
+                **(
+                    {"logit_scale": self.encoders[m].logit_scale, "logit_bias": self.encoders[m].logit_bias}
+                    if m == "visual"
+                    else {}
+                ),
+            }
+            for m in self.encoders
+        }
+        if "transcript" in self.index_meta:
+            meta = self.index_meta["transcript"]
+            models["transcript"] = {
+                "model_id": meta["model_id"],
+                "language": meta.get("language"),
+                "bm25": {"k1": config.BM25_K1, "b": config.BM25_B},
+            }
         self.provenance = {
-            "models": {
-                m: {
-                    "model_id": self.index_meta[m]["model_id"],
-                    "revision": _model_revision(self.index_meta[m]["model_id"]),
-                    **(
-                        {"logit_scale": self.encoders[m].logit_scale, "logit_bias": self.encoders[m].logit_bias}
-                        if m == "visual"
-                        else {}
-                    ),
-                }
-                for m in self.encoders
-            },
+            "models": models,
             "indexes": self.index_meta,
             "versions": {
                 "torch": torch.__version__,
@@ -130,20 +168,28 @@ class Searcher:
 
     @property
     def available_modalities(self) -> tuple[str, ...]:
-        return tuple(self.indexes)
+        return tuple(self.indexes) + (("transcript",) if self.bm25 is not None else ())
 
     @property
     def default_modalities(self) -> tuple[str, ...]:
-        """Modalities used when a search doesn't specify any: every indexed
-        modality except ones flagged uninformative at index time (e.g. audio
-        that is one music track throughout). Falls back to all if none pass."""
-        informative = tuple(m for m in self.indexes if self.index_meta[m].get("informative", True))
+        """Modalities used when a search doesn't specify any: every available
+        modality except ones flagged uninformative at index time (audio that
+        is one music track throughout; a transcript with no speech). Falls
+        back to all if none pass."""
+        informative = tuple(m for m in self.available_modalities if self.index_meta[m].get("informative", True))
         return informative or self.available_modalities
 
     def frame_image(self, frame_id: int) -> Path:
         """Full-resolution JPEG of one frame (extracted on first request, then cached)."""
         out = self.processed_dir / "result_frames" / f"frame_{frame_id:06d}.jpg"
         return extract_frame(self.source_path, float(self.frame_times[frame_id]), out)
+
+    def _search_transcript(self, query: str) -> list[ModalityHit]:
+        """BM25-ranked speech segments; segments sharing no query term are left out."""
+        scores = self.bm25.scores(query)
+        scored = [(sc, sid) for sc, sid in zip(scores, self._bm25_ids) if sc > 0]
+        scored.sort(key=lambda x: (-x[0], self.speech_segments[x[1]]["start"]))
+        return [ModalityHit(sid, rank, float(sc)) for rank, (sc, sid) in enumerate(scored, start=1)]
 
     def search(
         self,
@@ -160,9 +206,10 @@ class Searcher:
         weights:    RRF weight per modality (default 1.0 each).
         min_gap:    minimum seconds between returned frames (0 = raw top frames).
         """
-        modalities = tuple(m for m in (modalities or self.default_modalities) if m in self.indexes)
+        available = self.available_modalities
+        modalities = tuple(m for m in (modalities or self.default_modalities) if m in available)
         if not modalities:
-            raise ValueError(f"None of the requested modalities are indexed; available: {self.available_modalities}")
+            raise ValueError(f"None of the requested modalities are indexed; available: {available}")
         weights = {m: (weights or {}).get(m, 1.0) for m in modalities}
 
         t_total = time.perf_counter()
@@ -170,6 +217,12 @@ class Searcher:
         query_vectors, modality_hits = {}, {}
 
         for m in modalities:
+            if m == "transcript":
+                t = time.perf_counter()
+                modality_hits[m] = self._search_transcript(query)
+                latency["transcript_search"] = _ms(t)
+                continue
+
             t = time.perf_counter()
             vec = self.encoders[m].encode_text([query])  # (1, dim), unit-normalized
             latency[f"{m}_encode"] = _ms(t)
@@ -189,19 +242,31 @@ class Searcher:
             ]
 
         t = time.perf_counter()
-        window_rank = {h.item_id: h.rank for h in modality_hits.get("audio", [])}
-        window_score = {h.item_id: h.score for h in modality_hits.get("audio", [])}
+        span_mods = [m for m in SPAN_MODALITIES if m in modalities]
+        span_rank = {m: {h.item_id: h.rank for h in modality_hits[m]} for m in span_mods}
+        span_score = {m: {h.item_id: h.score for h in modality_hits[m]} for m in span_mods}
+        span_of: dict[str, dict[int, int]] = {}  # modality -> {frame: span it takes its rank from}
         frame_rank: dict[str, dict[int, int]] = {}
-        audio_window_of: dict[int, int] = {}  # frame -> audio window it takes its rank from
         if "visual" in modalities:
             frame_rank["visual"] = {h.item_id: h.rank for h in modality_hits["visual"]}
-            if "audio" in modalities:
-                audio_window_of = {f: int(w) for f, w in enumerate(self.frame_window) if int(w) in window_rank}
-        else:  # audio only: one representative frame per window
-            for w in sorted(window_rank, key=window_rank.get):  # best window first
-                audio_window_of.setdefault(self.window_frame[w], w)
-        if "audio" in modalities:
-            frame_rank["audio"] = {f: window_rank[w] for f, w in audio_window_of.items()}
+            for m in span_mods:
+                span_of[m] = {f: int(sp) for f, sp in enumerate(self.frame_span[m]) if int(sp) in span_rank[m]}
+        else:
+            # No visual ranking: candidates are each ranked span's representative
+            # frame; every candidate is then scored by each span modality.
+            own = {m: {} for m in span_mods}
+            for m in span_mods:
+                for sp in sorted(span_rank[m], key=span_rank[m].get):  # best span first
+                    own[m].setdefault(self.span_frame[m][sp], sp)
+            candidates = set().union(*own.values())
+            for m in span_mods:
+                span_of[m] = {}
+                for f in candidates:
+                    sp = own[m].get(f, int(self.frame_span[m][f]))
+                    if sp in span_rank[m]:
+                        span_of[m][f] = sp
+        for m in span_mods:
+            frame_rank[m] = {f: span_rank[m][sp] for f, sp in span_of[m].items()}
         fused = fuse_ranks(frame_rank, weights, k=rrf_k)
         latency["fusion"] = _ms(t)
 
@@ -213,12 +278,23 @@ class Searcher:
         results = []
         for hit in kept:
             f = hit.item_id
-            w = audio_window_of.get(f)
             scores = {}
             if "visual" in hit.ranks:
                 scores["visual"] = visual_score[f]
-            if w is not None:
-                scores["audio"] = window_score[w]
+            for m in span_mods:
+                if f in span_of[m]:
+                    scores[m] = span_score[m][span_of[m][f]]
+            audio_w = span_of.get("audio", {}).get(f)
+            speech_id = span_of.get("transcript", {}).get(f)
+            speech = None
+            if speech_id is not None:
+                seg = self.speech_segments[speech_id]
+                speech = {
+                    "start": seg["start"],
+                    "end": seg["end"],
+                    "text": seg["text"],
+                    "matched_terms": self.bm25.matched_terms(query, self._bm25_ids.index(speech_id)),
+                }
             results.append(
                 SearchResult(
                     frame_id=f,
@@ -226,12 +302,15 @@ class Searcher:
                     rrf_score=hit.rrf_score,
                     ranks=dict(hit.ranks),
                     scores=scores,
-                    audio_window=(self.windows[w]["start"], self.windows[w]["end"]) if w is not None else None,
+                    audio_window=(
+                        (self.windows[audio_w]["start"], self.windows[audio_w]["end"]) if audio_w is not None else None
+                    ),
                     match_probability=(
                         float(self.encoders["visual"].match_probability(scores["visual"]))
                         if "visual" in scores
                         else None
                     ),
+                    speech=speech,
                 )
             )
         latency["total"] = _ms(t_total)

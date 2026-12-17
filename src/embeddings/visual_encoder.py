@@ -55,11 +55,11 @@ class VisualEncoder:
 
     @property
     def logit_scale(self) -> float:
-        return float(self.model.logit_scale.exp())
+        return float(self.model.logit_scale.detach().exp())
 
     @property
     def logit_bias(self) -> float:
-        return float(self.model.logit_bias)
+        return float(self.model.logit_bias.detach())
 
     def match_probability(self, cosine):
         """SigLIP's calibrated P(text matches image) = sigmoid(scale * cos + bias).

@@ -8,4 +8,5 @@ faiss-cpu
 numpy
 pillow
 soundfile
+faster-whisper  # speech transcription (CTranslate2 Whisper)
 gradio          # web UI (app.py)

@@ -66,7 +66,7 @@ class AudioEncoder:
     def logit_scale(self) -> float:
         """CLAP's learned temperature for text-to-audio logits (no bias term,
         so unlike SigLIP there's no calibrated match probability)."""
-        return float(self.model.logit_scale_t.exp())
+        return float(self.model.logit_scale_t.detach().exp())
 
     @property
     def dim(self) -> int:

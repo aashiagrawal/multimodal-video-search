@@ -45,6 +45,10 @@ AUDIO_SAMPLE_RATE = 48_000  # CLAP expects 48 kHz
 # Models
 SIGLIP_MODEL_ID = "google/siglip-base-patch16-224"
 CLAP_MODEL_ID = "laion/clap-htsat-unfused"
+# Speech: Whisper via faster-whisper (CTranslate2), int8 on CPU. CPU keeps
+# results identical on the Mac and on a CPU-only server.
+WHISPER_MODEL = "small"
+WHISPER_COMPUTE_TYPE = "int8"
 
 # Inference
 VISUAL_BATCH_SIZE = 32
@@ -56,6 +60,11 @@ AUDIO_BATCH_SIZE = 4
 # Calibrated on two videos only: music-backed real_clip audio = 0.95,
 # synthetic (beep/noise/silence) audio = 0.54. Revisit with more videos.
 UNINFORMATIVE_SIMILARITY = 0.90
+# BM25 over transcript segments; standard Okapi parameters.
+# k1: how quickly repeated terms stop adding score. b: how much long
+# segments are penalized.
+BM25_K1 = 1.5
+BM25_B = 0.75
 RRF_K = 60
 DEFAULT_TOP_K = 10
 # Neighboring frames are ~98% identical, so the raw top results are usually

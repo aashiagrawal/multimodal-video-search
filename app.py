@@ -64,14 +64,17 @@ EXAMPLE_QUERIES = [
     "pastries in a display case",
     "a person playing the harp",
     "a dog barking",
+    "knead the dough",
 ]
 
 MODES = {
     "Auto": None,  # every modality not flagged uninformative at index time
     "Visual only": ("visual",),
     "Audio only": ("audio",),
-    "Both (fused)": ("visual", "audio"),
+    "Speech only": ("transcript",),
+    "All (fused)": ("visual", "audio", "transcript"),
 }
+MODALITY_NAMES = {"visual": "visual", "audio": "audio", "transcript": "speech"}
 
 
 # --- Housekeeping -------------------------------------------------------------
@@ -142,11 +145,20 @@ def on_index(video_path, session, progress=gr.Progress()):
     status = ui.status_card(
         manifest["duration"],
         searcher.num_frames,
-        manifest.get("fps"),
         searcher.index_meta.get("audio"),
         len(manifest["segments"]),
+        searcher.index_meta.get("transcript"),
     )
-    return session, status, gr.update(interactive=True), gr.update(interactive=True)
+    segments = sorted(searcher.speech_segments.values(), key=lambda s: s["start"])
+    transcript = gr.update(value=ui.transcript_list(segments))
+    return (
+        session,
+        status,
+        gr.update(interactive=True),
+        gr.update(interactive=True),
+        gr.update(visible=True, label=f"Transcript ({len(segments)} segments)"),
+        transcript,
+    )
 
 
 def on_search(query, mode, session):
@@ -158,7 +170,9 @@ def on_search(query, mode, session):
     searcher: Searcher = session["searcher"]
     requested = MODES[mode]
     if requested and not set(requested) & set(searcher.available_modalities):
-        raise gr.Error(f"This video has no {'/'.join(requested)} index.")
+        if requested == ("transcript",):
+            raise gr.Error("No speech was found in this video.")
+        raise gr.Error(f"This video has no {'/'.join(MODALITY_NAMES[m] for m in requested)} index.")
 
     record = searcher.search(query, top_k=config.RESULTS_SHOWN, modalities=requested)
     session["last"] = record
@@ -180,8 +194,10 @@ def on_search(query, mode, session):
             record,
             searcher.frame_times,
             searcher.windows,
+            searcher.speech_segments,
             duration,
             {m: enc.logit_scale for m, enc in searcher.encoders.items()},
+            searcher.encoders["visual"].match_probability,
         ),
         ui.result_list(record),
         result_rows(record),
@@ -213,6 +229,8 @@ with gr.Blocks(title="Multimodal Video Search") as demo:
                 f"Uploads are deleted after {config.UPLOAD_RETENTION_HOURS}h; search history lives only in this tab.</div>"
             )
             status = gr.HTML()
+            with gr.Accordion("Transcript", open=False, visible=False) as transcript_box:
+                transcript = gr.HTML()
         with gr.Column(scale=7, elem_classes="vq-panel"):
             gr.HTML('<div class="vq-step">② Describe a moment</div>')
             with gr.Row():
@@ -228,7 +246,8 @@ with gr.Blocks(title="Multimodal Video Search") as demo:
             mode = gr.Radio(list(MODES), value="Auto", label="Search using")
             gr.HTML(
                 '<div class="vq-muted" style="font-size:12px;line-height:1.6">'
-                "<b>Auto</b> skips audio when it sounds the same all the way through (e.g. one music track). "
+                "<b>Auto</b> uses every modality that can tell moments apart: it skips audio that sounds the same "
+                "all the way through (e.g. one music track) and speech when none was found. "
                 f"Results are kept at least {config.MIN_RESULT_GAP_SECONDS:g}s apart so each is a different moment.</div>"
             )
 
@@ -260,7 +279,7 @@ with gr.Blocks(title="Multimodal Video Search") as demo:
         with gr.Accordion("Search history (this tab)", open=False):
             history = gr.Dataframe(headers=HISTORY_HEADERS, interactive=False, wrap=True)
 
-    index_btn.click(on_index, [video_in, session], [session, status, query, search_btn])
+    index_btn.click(on_index, [video_in, session], [session, status, query, search_btn, transcript_box, transcript])
     search_inputs = [query, mode, session]
     search_outputs = [session, results_area, frames, best, timeline, ranked, results, history]
     search_btn.click(on_search, search_inputs, search_outputs)

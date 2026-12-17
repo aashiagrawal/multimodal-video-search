@@ -7,10 +7,16 @@ Layout (one folder per video):
         visual_meta.json          model ID, dimension, vector count, ...
         audio.faiss               CLAP embedding of each window, ID = manifest segment_id
         audio_meta.json           (audio files are absent if the video has no audio)
+        transcript.json           Whisper segments (start, end, text): the BM25 documents
+        transcript_meta.json      Whisper model, language, segment count
 
-Each index is an IndexIDMap over IndexFlatIP, so a search returns frame
+Each FAISS index is an IndexIDMap over IndexFlatIP, so a search returns frame
 numbers / segment IDs directly; they resolve to timestamps through
-visual_frame_times.npy and the manifest.
+visual_frame_times.npy and the manifest. The transcript is stored as text:
+BM25 statistics are rebuilt from it in milliseconds when a video is loaded.
+
+Each modality is checked and rebuilt independently, so adding a modality (or
+changing one model) doesn't redo the expensive every-frame visual pass.
 
 Each modality's meta also records whether it is "informative": if every
 embedding is nearly identical (e.g. one music track over the whole video),
@@ -21,7 +27,6 @@ search leaves it out by default.
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 from typing import Callable
 
@@ -31,13 +36,20 @@ from src import config
 from src.embeddings.common import validate_embeddings
 from src.preprocessing.video_processor import load_manifest
 
-MODALITIES = ("visual", "audio")
-_MODEL_ID = {"visual": config.SIGLIP_MODEL_ID, "audio": config.CLAP_MODEL_ID}
+MODALITIES = ("visual", "audio")  # dense modalities, stored as FAISS indexes
+ALL_MODALITIES = (*MODALITIES, "transcript")
+_MODEL_ID = {
+    "visual": config.SIGLIP_MODEL_ID,
+    "audio": config.CLAP_MODEL_ID,
+    "transcript": f"faster-whisper-{config.WHISPER_MODEL}-{config.WHISPER_COMPUTE_TYPE}",
+}
 
 
 def _paths(video_id: str, modality: str) -> tuple[Path, Path]:
+    """(data file, meta file) for one modality."""
     d = config.index_dir_for(video_id)
-    return d / f"{modality}.faiss", d / f"{modality}_meta.json"
+    data = d / ("transcript.json" if modality == "transcript" else f"{modality}.faiss")
+    return data, d / f"{modality}_meta.json"
 
 
 def frame_times_path(video_id: str) -> Path:
@@ -121,23 +133,50 @@ def _embed_audio(manifest: dict, report: Callable[[str, float | None], None]) ->
     return emb, np.array([s["segment_id"] for s in segs])
 
 
-def _indexes_current(video_id: str, manifest: dict) -> bool:
-    """True if saved indexes exist and were built by this code version, from
-    this manifest's windows, with the currently configured models."""
-    metas = [p for _, p in (_paths(video_id, m) for m in MODALITIES) if p.exists()]
-    if not metas:
+def _transcribe(manifest: dict, report: Callable[[str, float | None], None]) -> dict:
+    from src.embeddings.registry import get_encoder
+
+    report("Transcribing speech (first run downloads Whisper)...", None)
+    return get_encoder("transcript").transcribe(manifest["source_path"])
+
+
+def _expected(modality: str, manifest: dict) -> bool:
+    """Whether this video should have an index for the modality at all."""
+    if modality == "visual":
+        return manifest.get("has_video", True)
+    if modality == "audio":
+        return any(s.get("audio_path") for s in manifest["segments"])
+    return manifest.get("has_audio", False)  # transcript
+
+
+def _is_current(video_id: str, modality: str, manifest: dict) -> bool:
+    """True if the saved index exists and was built by this code version,
+    from this manifest's windows, with the currently configured model."""
+    data_path, meta_path = _paths(video_id, modality)
+    if not (data_path.exists() and meta_path.exists()):
         return False
-    for path in metas:
-        meta = json.loads(path.read_text())
-        if meta.get("format_version") != config.FORMAT_VERSION or meta.get("model_id") != _MODEL_ID[meta["modality"]]:
-            return False
-        if meta["modality"] == "audio" and (
-            meta.get("window_seconds") != manifest["window_seconds"]
-            or meta.get("stride_seconds") != manifest["stride_seconds"]
-            or meta.get("num_vectors", -1) > len(manifest["segments"])
-        ):
-            return False
+    meta = json.loads(meta_path.read_text())
+    if meta.get("format_version") != config.FORMAT_VERSION or meta.get("model_id") != _MODEL_ID[modality]:
+        return False
+    if modality == "audio" and (
+        meta.get("window_seconds") != manifest["window_seconds"]
+        or meta.get("stride_seconds") != manifest["stride_seconds"]
+        or meta.get("num_vectors", -1) > len(manifest["segments"])
+    ):
+        return False
     return True
+
+
+def _write_meta(video_id: str, modality: str, fields: dict) -> None:
+    _, meta_path = _paths(video_id, modality)
+    meta = {
+        "format_version": config.FORMAT_VERSION,
+        "video_id": video_id,
+        "modality": modality,
+        "model_id": _MODEL_ID[modality],
+        **fields,
+    }
+    meta_path.write_text(json.dumps(meta, indent=2))
 
 
 def build_indexes(
@@ -145,36 +184,53 @@ def build_indexes(
     force: bool = False,
     progress: Callable[[str, float | None], None] | None = None,
 ) -> dict[str, Path]:
-    """Embed a preprocessed video and save one index per modality.
+    """Build (or reuse) every modality's index for a preprocessed video.
 
+    Each modality is skipped if its saved index is current, unless force.
     progress: optional callback(message, fraction_done or None), used by the UI.
+    Returns modality -> data file path for every index that now exists.
     """
     report = progress or (lambda msg, frac: None)
     import faiss
 
     manifest = load_manifest(video_id)
-    out_dir = config.index_dir_for(video_id)
+    config.index_dir_for(video_id).mkdir(parents=True, exist_ok=True)
 
-    if out_dir.exists() and not force and _indexes_current(video_id, manifest):
-        print(f"[index] Indexes already exist, skipping: {out_dir} (use --force to rebuild)")
-        return {m: _paths(video_id, m)[0] for m in MODALITIES if _paths(video_id, m)[0].exists()}
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True)
+    available = {}
+    for modality in ALL_MODALITIES:
+        data_path, meta_path = _paths(video_id, modality)
+        if not _expected(modality, manifest):
+            print(f"[index] '{video_id}' has no {modality} source; skipping")
+            continue
+        if not force and _is_current(video_id, modality, manifest):
+            print(f"[index] {modality} index is current, skipping (use --force to rebuild)")
+            available[modality] = data_path
+            continue
 
-    built = {}
-    for modality in MODALITIES:
+        if modality == "transcript":
+            transcript = _transcribe(manifest, report)
+            data_path.write_text(json.dumps(transcript["segments"], indent=2))
+            _write_meta(
+                video_id,
+                modality,
+                {
+                    "language": transcript["language"],
+                    "language_probability": transcript["language_probability"],
+                    "speech_seconds": transcript["speech_seconds"],
+                    "num_segments": len(transcript["segments"]),
+                    # No speech found -> nothing for keyword search to match.
+                    "informative": bool(transcript["segments"]),
+                },
+            )
+            print(f"[index] transcript: {len(transcript['segments'])} segments ({transcript['language']}) -> {data_path}")
+            available[modality] = data_path
+            continue
+
         if modality == "visual":
-            if not manifest.get("has_video", True):
-                print(f"[index] No video stream in '{video_id}'; skipping visual index")
-                continue
             emb, times = _embed_visual(manifest, report)
             ids = np.arange(len(emb))
             extra = {"frame_sampling": "every frame"}
         else:
-            if not any(s.get("audio_path") for s in manifest["segments"]):
-                print(f"[index] No audio clips for '{video_id}'; skipping audio index")
-                continue
             emb, ids = _embed_audio(manifest, report)
             extra = {"window_seconds": manifest["window_seconds"], "stride_seconds": manifest["stride_seconds"]}
         validate_embeddings(emb, modality)
@@ -182,28 +238,31 @@ def build_indexes(
         report(f"Building {modality} index...", None)
         index = _make_index(emb, ids)
         _verify_against_numpy(index, emb, ids, modality)
-        index_path, meta_path = _paths(video_id, modality)
-        faiss.write_index(index, str(index_path))
+        faiss.write_index(index, str(data_path))
         if modality == "visual":
             np.save(frame_times_path(video_id), times)
-        meta_path.write_text(
-            json.dumps(
-                {
-                    "format_version": config.FORMAT_VERSION,
-                    "video_id": video_id,
-                    "modality": modality,
-                    "model_id": _MODEL_ID[modality],
-                    "dim": int(emb.shape[1]),
-                    "num_vectors": int(emb.shape[0]),
-                    **extra,
-                    **_informativeness(emb),
-                },
-                indent=2,
-            )
+        _write_meta(
+            video_id,
+            modality,
+            {"dim": int(emb.shape[1]), "num_vectors": int(emb.shape[0]), **extra, **_informativeness(emb)},
         )
-        print(f"[index] {modality}: {emb.shape[0]} vectors x {emb.shape[1]} dims -> {index_path}")
-        built[modality] = index_path
-    return built
+        print(f"[index] {modality}: {emb.shape[0]} vectors x {emb.shape[1]} dims -> {data_path}")
+        available[modality] = data_path
+    return available
+
+
+def load_transcript(video_id: str):
+    """Return (segments, meta) or None if the video wasn't transcribed."""
+    data_path, meta_path = _paths(video_id, "transcript")
+    if not data_path.exists():
+        return None
+    meta = json.loads(meta_path.read_text())
+    if meta["model_id"] != _MODEL_ID["transcript"]:
+        raise ValueError(
+            f"Transcript for '{video_id}' was made with {meta['model_id']}, "
+            f"but config uses {_MODEL_ID['transcript']}. Rebuild with --force."
+        )
+    return json.loads(data_path.read_text()), meta
 
 
 def load_index(video_id: str, modality: str):

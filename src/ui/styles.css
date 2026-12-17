@@ -48,6 +48,7 @@ footer { display: none !important; }
 .vq-muted { color: #8a90a2; font-weight: 500; text-transform: none; letter-spacing: 0; }
 .vq-ready { color: #4ade80; font-weight: 700; font-size: 13px; margin-bottom: 12px; }
 .vq-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.vq-verdict + .vq-verdict { margin-top: 8px; }
 .vq-stat { background: rgba(255, 255, 255, 0.03); border: 1px solid var(--vq-line); border-radius: 12px; padding: 10px; text-align: center; }
 .vq-stat-v { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .vq-stat-l { font-size: 11px; color: #8a90a2; margin-top: 2px; }
@@ -78,6 +79,15 @@ footer { display: none !important; }
 .vq-row-time { font-weight: 700; }
 .vq-row-p { font-weight: 700; text-align: right; }
 .vq-row-cos { font-size: 12px; color: #8a90a2; text-align: right; }
+.vq-row-speech { grid-column: 2 / -1; font-size: 13px; margin-top: -4px; }
+
+/* Speech */
+.vq-speech { color: #e6e8ef; font-style: italic; }
+.vq-speech mark { background: rgba(245, 158, 11, 0.25); color: #fcd34d; font-style: normal; font-weight: 700; padding: 0 3px; border-radius: 4px; }
+.vq-transcript { max-height: 260px; overflow-y: auto; font-size: 13px; line-height: 1.6; }
+.vq-tr { padding: 4px 0; border-top: 1px solid var(--vq-line); color: #c9cdd8; }
+.vq-tr:first-child { border-top: none; }
+.vq-tr-t { display: inline-block; width: 52px; color: #f59e0b; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .vq-timeline { width: 100%; height: auto; display: block; }
 
