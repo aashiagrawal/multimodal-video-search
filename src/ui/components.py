@@ -112,6 +112,24 @@ def _meter(p: float | None) -> str:
     return f'<div class="vq-meter"><div style="width:{max(p * 100, 1.5):.1f}%"></div></div>'
 
 
+def no_results_card(record: SearchRecord) -> str:
+    """Shown when no modality returned anything (possible with speech only:
+    BM25 ranks only sentences that contain a query word)."""
+    names = " + ".join("speech" if m == "transcript" else m for m in record.settings["modalities"])
+    hint = (
+        "Speech search matches exact spoken words, so try a word from the transcript "
+        "(open “Full transcript” on the left), or search with another mode."
+        if record.settings["modalities"] == ["transcript"]
+        else "Try rephrasing or another search mode."
+    )
+    return f"""
+<div class="vq-card vq-best">
+  <div class="vq-label">No matches for “{html.escape(record.query)}”</div>
+  <div class="vq-big">Nothing found</div>
+  <div class="vq-details">Searched {names}. {hint}</div>
+</div>"""
+
+
 def best_match_card(record: SearchRecord, num_frames: int) -> str:
     top = record.results[0]
     p = top.match_probability

@@ -156,7 +156,7 @@ def on_index(video_path, session, progress=gr.Progress()):
         status,
         gr.update(interactive=True),
         gr.update(interactive=True),
-        gr.update(visible=True, label=f"Full transcript ({len(segments)} segments, not search results)"),
+        gr.update(visible=True, label=f"Full transcript ({len(segments)} segment{'' if len(segments) == 1 else 's'}, not search results)"),
         transcript,
     )
 
@@ -188,8 +188,8 @@ def on_search(query, mode, session):
     return (
         session,
         gr.update(visible=True),
-        gr.update(value=frames, selected_index=0),
-        ui.best_match_card(record, searcher.num_frames),
+        gr.update(value=frames, selected_index=0 if frames else None),
+        ui.best_match_card(record, searcher.num_frames) if record.results else ui.no_results_card(record),
         ui.timeline(
             record,
             searcher.frame_times,
@@ -199,7 +199,7 @@ def on_search(query, mode, session):
             {m: enc.logit_scale for m, enc in searcher.encoders.items()},
             searcher.encoders["visual"].match_probability,
         ),
-        ui.result_list(record),
+        ui.result_list(record) if record.results else "",
         result_rows(record),
         history_rows(session["history"].list()),
     )
