@@ -54,6 +54,17 @@ WHISPER_COMPUTE_TYPE = "int8"
 # own no-speech check (no_speech_prob > 0.6 and avg_logprob < -1) still
 # drops segments it thinks are silence or noise.
 WHISPER_VAD_FILTER = False
+# Greedy, deterministic decoding: no retries at higher temperature, which
+# added randomness (hallucinated text changed between runs of the same video).
+WHISPER_TEMPERATURE = 0.0
+# Drop segments Whisper is unsure of (mean token log-probability). Calibrated
+# on two videos only: hallucinations over tones/noise/silence scored -1.37 and
+# -0.91; real lyrics and speech -0.27 to -0.32. Revisit with more videos.
+WHISPER_MIN_AVG_LOGPROB = -0.7
+# Drop repetition loops ("Beeeeee..."): text whose gzip compression ratio is
+# above this. 2.4 is OpenAI Whisper's standard threshold; normally it triggers
+# a random retry, which temperature 0 disables, so it's applied as a filter.
+WHISPER_MAX_COMPRESSION_RATIO = 2.4
 
 # Inference
 VISUAL_BATCH_SIZE = 32

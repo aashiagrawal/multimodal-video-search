@@ -31,6 +31,14 @@ class Transcriber:
             (Silero) can drop non-speech audio before Whisper, which stops it
             inventing text over music or silence, but it also drops sung
             lyrics. When off, Whisper's own no-speech check still applies.
+        temperature (config.WHISPER_TEMPERATURE): 0 = greedy decoding with
+            no random retries, so the same video always gives the same text.
+        Segments with avg_logprob below config.WHISPER_MIN_AVG_LOGPROB are
+            dropped: Whisper's own uncertainty is the clearest sign of
+            invented text (e.g. "Thank you for watching!" over silence).
+        Segments whose gzip compression ratio exceeds
+            config.WHISPER_MAX_COMPRESSION_RATIO are dropped: highly
+            compressible text is a repetition loop ("Beeeee...").
         Segments with no searchable word (only stopwords like "the", "you")
             are dropped: they can never match a BM25 query, and they're the
             typical shape of Whisper hallucinating over noise or tones.
@@ -40,12 +48,22 @@ class Transcriber:
             frames where nothing is said.
         """
         segments, info = self.model.transcribe(
-            str(media_path), vad_filter=config.WHISPER_VAD_FILTER, word_timestamps=True
+            str(media_path),
+            vad_filter=config.WHISPER_VAD_FILTER,
+            word_timestamps=True,
+            temperature=config.WHISPER_TEMPERATURE,
         )
-        out = []
+        out, dropped = [], []
         for seg in segments:
             text = seg.text.strip()
             if not tokenize(text):  # empty, or stopwords only
+                dropped.append((text, "no searchable words"))
+                continue
+            if seg.avg_logprob < config.WHISPER_MIN_AVG_LOGPROB:
+                dropped.append((text, f"low confidence {seg.avg_logprob:.2f}"))
+                continue
+            if seg.compression_ratio > config.WHISPER_MAX_COMPRESSION_RATIO:
+                dropped.append((text[:60], f"repetition loop (compression {seg.compression_ratio:.1f})"))
                 continue
             words = seg.words or []
             start = words[0].start if words else seg.start
@@ -58,4 +76,5 @@ class Transcriber:
             # duration_after_vad is just the whole file).
             "speech_seconds": round(sum(s["end"] - s["start"] for s in out), 2),
             "segments": out,
+            "dropped": [{"text": t, "reason": r} for t, r in dropped],  # kept for inspection
         }

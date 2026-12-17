@@ -45,7 +45,7 @@ _MODEL_ID = {
     # transcripts made with the other setting are rebuilt.
     "transcript": (
         f"faster-whisper-{config.WHISPER_MODEL}-{config.WHISPER_COMPUTE_TYPE}"
-        f"{'-vad' if config.WHISPER_VAD_FILTER else '-novad'}-v2"  # v2: drop stopword-only segments
+        f"{'-vad' if config.WHISPER_VAD_FILTER else '-novad'}-v4"  # v4: greedy decoding + confidence and repetition filters
     ),
 }
 
@@ -223,6 +223,10 @@ def build_indexes(
                     "language_probability": transcript["language_probability"],
                     "speech_seconds": transcript["speech_seconds"],
                     "num_segments": len(transcript["segments"]),
+                    "dropped_segments": transcript["dropped"],
+                    "temperature": config.WHISPER_TEMPERATURE,
+                    "min_avg_logprob": config.WHISPER_MIN_AVG_LOGPROB,
+                    "max_compression_ratio": config.WHISPER_MAX_COMPRESSION_RATIO,
                     # No speech found -> nothing for keyword search to match.
                     "informative": bool(transcript["segments"]),
                 },
