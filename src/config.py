@@ -49,6 +49,11 @@ CLAP_MODEL_ID = "laion/clap-htsat-unfused"
 # results identical on the Mac and on a CPU-only server.
 WHISPER_MODEL = "small"
 WHISPER_COMPUTE_TYPE = "int8"
+# Silero voice-activity filter before Whisper. Off: it's trained on talking
+# and rejected sung lyrics over music (kept 2.7s of a 38.8s song). Whisper's
+# own no-speech check (no_speech_prob > 0.6 and avg_logprob < -1) still
+# drops segments it thinks are silence or noise.
+WHISPER_VAD_FILTER = False
 
 # Inference
 VISUAL_BATCH_SIZE = 32

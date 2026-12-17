@@ -41,7 +41,12 @@ ALL_MODALITIES = (*MODALITIES, "transcript")
 _MODEL_ID = {
     "visual": config.SIGLIP_MODEL_ID,
     "audio": config.CLAP_MODEL_ID,
-    "transcript": f"faster-whisper-{config.WHISPER_MODEL}-{config.WHISPER_COMPUTE_TYPE}",
+    # Includes the VAD setting: changing it changes the transcript, so saved
+    # transcripts made with the other setting are rebuilt.
+    "transcript": (
+        f"faster-whisper-{config.WHISPER_MODEL}-{config.WHISPER_COMPUTE_TYPE}"
+        f"{'-vad' if config.WHISPER_VAD_FILTER else '-novad'}-v2"  # v2: drop stopword-only segments
+    ),
 }
 
 
