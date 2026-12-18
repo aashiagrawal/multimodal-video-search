@@ -188,11 +188,13 @@ def build_indexes(
     video_id: str,
     force: bool = False,
     progress: Callable[[str, float | None], None] | None = None,
+    modalities: tuple[str, ...] = ALL_MODALITIES,
 ) -> dict[str, Path]:
-    """Build (or reuse) every modality's index for a preprocessed video.
+    """Build (or reuse) each requested modality's index for a preprocessed video.
 
     Each modality is skipped if its saved index is current, unless force.
     progress: optional callback(message, fraction_done or None), used by the UI.
+    modalities: which to build (e.g. leave out "transcript" to skip Whisper).
     Returns modality -> data file path for every index that now exists.
     """
     report = progress or (lambda msg, frac: None)
@@ -202,7 +204,7 @@ def build_indexes(
     config.index_dir_for(video_id).mkdir(parents=True, exist_ok=True)
 
     available = {}
-    for modality in ALL_MODALITIES:
+    for modality in modalities:
         data_path, meta_path = _paths(video_id, modality)
         if not _expected(modality, manifest):
             print(f"[index] '{video_id}' has no {modality} source; skipping")

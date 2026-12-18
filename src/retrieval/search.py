@@ -72,7 +72,9 @@ SPAN_MODALITIES = ("audio", "transcript")
 
 
 class Searcher:
-    def __init__(self, video_id: str, history: SearchHistoryStore | None = None):
+    def __init__(self, video_id: str, history: SearchHistoryStore | None = None, use_transcript: bool = True):
+        """use_transcript=False leaves speech out entirely, even if a saved
+        transcript exists (the UI's "Transcribe speech" toggle)."""
         import faiss
         import torch
         import transformers
@@ -98,7 +100,7 @@ class Searcher:
         # Sparse index (BM25 over transcript segments), rebuilt from text in ms.
         self.speech_segments: dict[int, dict] = {}
         self.bm25: BM25 | None = None
-        loaded = load_transcript(video_id)
+        loaded = load_transcript(video_id) if use_transcript else None
         if loaded is not None:
             segments, self.index_meta["transcript"] = loaded
             self.speech_segments = {seg["segment_id"]: seg for seg in segments}

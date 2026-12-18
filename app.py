@@ -19,7 +19,7 @@ from src import config  # noqa: I001  (must import first: sets env vars before t
 
 import gradio as gr
 
-from src.indexing.build_indexes import build_indexes
+from src.indexing.build_indexes import ALL_MODALITIES, build_indexes
 from src.preprocessing.video_processor import (
     content_video_id,
     load_manifest,
@@ -100,7 +100,7 @@ def new_session() -> dict:
 # --- Event handlers -----------------------------------------------------------
 
 
-def on_index(video_path, session, progress=gr.Progress()):
+def on_index(video_path, transcribe, session, progress=gr.Progress()):
     session = session or new_session()
     if not video_path:
         raise gr.Error("Upload a video first.")
@@ -135,11 +135,12 @@ def on_index(video_path, session, progress=gr.Progress()):
         # Frame embedding is nearly all of the work: map it onto 15-90%.
         progress(0.15 + 0.75 * frac if frac is not None else None, desc=msg)
 
-    build_indexes(vid, progress=report)
+    modalities = ALL_MODALITIES if transcribe else tuple(m for m in ALL_MODALITIES if m != "transcript")
+    build_indexes(vid, progress=report, modalities=modalities)
 
     progress(0.95, desc="Loading indexes...")
-    searcher = Searcher(vid, history=session["history"])
-    session.update(searcher=searcher, last=None)
+    searcher = Searcher(vid, history=session["history"], use_transcript=transcribe)
+    session.update(searcher=searcher, last=None, transcribed=transcribe)
 
     manifest = load_manifest(vid)
     status = ui.status_card(
@@ -148,6 +149,7 @@ def on_index(video_path, session, progress=gr.Progress()):
         searcher.index_meta.get("audio"),
         len(manifest["segments"]),
         searcher.index_meta.get("transcript"),
+        transcribed=transcribe,
     )
     segments = sorted(searcher.speech_segments.values(), key=lambda s: s["start"])
     transcript = gr.update(value=ui.transcript_list(segments))
@@ -156,7 +158,7 @@ def on_index(video_path, session, progress=gr.Progress()):
         status,
         gr.update(interactive=True),
         gr.update(interactive=True),
-        gr.update(visible=True, label=f"Full transcript ({len(segments)} segment{'' if len(segments) == 1 else 's'}, not search results)"),
+        gr.update(visible=transcribe, label=f"Full transcript ({len(segments)} segment{'' if len(segments) == 1 else 's'}, not search results)"),
         transcript,
     )
 
@@ -171,6 +173,8 @@ def on_search(query, mode, session):
     requested = MODES[mode]
     if requested and not set(requested) & set(searcher.available_modalities):
         if requested == ("transcript",):
+            if not session.get("transcribed", True):
+                raise gr.Error("Speech wasn't transcribed. Turn on “Transcribe speech” and index again.")
             raise gr.Error("No speech was found in this video.")
         raise gr.Error(f"This video has no {'/'.join(MODALITY_NAMES[m] for m in requested)} index.")
 
@@ -223,6 +227,12 @@ with gr.Blocks(title="Multimodal Video Search") as demo:
         with gr.Column(scale=5, elem_classes="vq-panel"):
             gr.HTML('<div class="vq-step">① Upload a video</div>')
             video_in = gr.Video(label="Video", sources=["upload"], show_label=False, height=360)
+            transcribe = gr.Checkbox(
+                value=True,
+                label="Transcribe speech",
+                info="Runs Whisper so spoken words and lyrics are searchable. Adds ~0.4s per second of video; "
+                "turn off for silent or music-only videos.",
+            )
             index_btn = gr.Button("Index video", elem_classes="vq-go")
             gr.HTML(
                 f'<div class="vq-muted" style="font-size:12px">Up to {format_timestamp(config.MAX_VIDEO_SECONDS)}. '
@@ -279,7 +289,7 @@ with gr.Blocks(title="Multimodal Video Search") as demo:
         with gr.Accordion("Search history (this tab)", open=False):
             history = gr.Dataframe(headers=HISTORY_HEADERS, interactive=False, wrap=True)
 
-    index_btn.click(on_index, [video_in, session], [session, status, query, search_btn, transcript_box, transcript])
+    index_btn.click(on_index, [video_in, transcribe, session], [session, status, query, search_btn, transcript_box, transcript])
     search_inputs = [query, mode, session]
     search_outputs = [session, results_area, frames, best, timeline, ranked, results, history]
     search_btn.click(on_search, search_inputs, search_outputs)

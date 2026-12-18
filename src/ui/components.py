@@ -63,6 +63,7 @@ def status_card(
     audio_meta: dict | None,
     num_windows: int,
     transcript_meta: dict | None,
+    transcribed: bool = True,
 ) -> str:
     if audio_meta is None:
         audio_verdict, audio_cls = "No audio track", "vq-warn"
@@ -72,7 +73,9 @@ def status_card(
     else:
         audio_verdict, audio_cls = "Audio varies · Auto includes it", "vq-ok"
     n_speech = (transcript_meta or {}).get("num_segments", 0)
-    if not n_speech:
+    if not transcribed:
+        speech_verdict, speech_cls = "Speech not transcribed (toggle off) · speech search unavailable", "vq-warn"
+    elif not n_speech:
         speech_verdict, speech_cls = "No speech found", "vq-warn"
     else:
         speech_verdict = (
@@ -83,7 +86,7 @@ def status_card(
         (format_timestamp(duration), "duration"),
         (f"{num_frames:,}", "frames embedded"),
         (str(num_windows) if audio_meta else "–", "audio windows"),
-        (str(n_speech), "speech segments"),
+        (str(n_speech) if transcribed else "–", "speech segments"),
     ]
     cells = "".join(f'<div class="vq-stat"><div class="vq-stat-v">{v}</div><div class="vq-stat-l">{l}</div></div>' for v, l in stats)
     return (
